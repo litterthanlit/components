@@ -26,8 +26,8 @@ export const registry: RegistryEntry[] = [
     slug: "title-crawl",
     title: "Title Crawl",
     description:
-      "Perspective text on a bezel-framed screen over a black-glass input LCD and four wide-angle camera rigs: a steep −54° receding wedge, a 64° opening crawl, an oblique diagonal drift and a revolving 3D orbit. Six springs carry the camera and its vanishing point between scenes so reversals keep their velocity. Drag the screen to tilt pitch and yaw by hand with clicks every 12°, scroll to zoom the focal length from 14 mm to 67 mm, double-click to return home, or type any line into the LCD to watch it fly live.",
-    tagline: "Wide-angle 3D perspective text you can tilt, zoom and rewrite live.",
+      "A 3D perspective playground on an anamorphic 2.35:1 stage over a text LCD, three presets (Wedge, Crawl, Drift) and four motorized rotary knobs for Depth (14 mm to 67 mm lens), Tilt (±72° pitch), Turn (±72° yaw) and Roll (±45°). Drag the screen to pull the vanishing point across the frame under an optical crosshair; scroll to turn the Depth lens; press a preset to motor all four knobs into place with a 70 ms stagger and detent clicks, or type any line into the LCD to warp it live.",
+    tagline: "A perspective playground: four motorized knobs and a live vanishing point.",
     tags: ["typography", "motion", "pointer", "sound", "a11y"],
     date: "2026-11-28",
     status: "new",

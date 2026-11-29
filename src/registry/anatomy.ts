@@ -7,10 +7,11 @@ import { parts, type PartInfo } from "@/components/anatomy/parts";
  */
 export const anatomy: Record<string, Partial<Record<string, Partial<PartInfo>>>> = {
   "title-crawl": {
-    screen: { note: "The 3D perspective stage: wide-angle CSS 3D text driven by six camera and vanishing-point springs inside a clipped leaf so nothing spills or flattens." },
+    screen: { note: "An anamorphic 2.35:1 CSS 3D stage driven by the four knobs' springs and a draggable vanishing-point crosshair inside a clipped leaf." },
     glass: { note: "A sheen over the stage and its recessed edge, where the light catches the glass." },
-    lcd: { note: "Black glass holding the state chip, a live text input and the lens focal length in mm written straight by the spring." },
-    light: { tokens: ["--device-meter-off", "--device-meter-on"], note: "On at once over the active camera rig, off at exit speed." },
+    cap: { note: "Knurled caps for Depth, Tilt, Turn and Roll, turning by conic gradients from var(--a) so they lift cleanly in 3D." },
+    lcd: { note: "Black glass for the live text input and each knob's spring-driven readout." },
+    light: { tokens: ["--device-meter-off", "--device-meter-on"], note: "Fifteen strokes round each knob collar, plus the active preset key's top light." },
   },
   spool: {
     screen: { tokens: ["--device-window"], note: "A roll of frames in raw WebGL2 over smoked glass. Spooling fast, the strip bends in an even arc, narrow through the middle and wide at the ends, as if round a drum." },
