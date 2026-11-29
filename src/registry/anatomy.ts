@@ -7,11 +7,12 @@ import { parts, type PartInfo } from "@/components/anatomy/parts";
  */
 export const anatomy: Record<string, Partial<Record<string, Partial<PartInfo>>>> = {
   "title-crawl": {
-    screen: { note: "A real CSS preserve-3d gridded chamber (draggable yellow focal back wall + receding walls) and a morphable wireframe orb/eclipse whose glyphs curve tangentially via per-character matrix3d." },
-    glass: { note: "A sheen over the 3D stage and its recessed edge." },
-    cap: { note: "Knurled caps for two paged banks (Space & Morph / Type & Motion), motoring smoothly when banks switch." },
-    lcd: { note: "Black glass for the live text input and each knob's spring-driven readout." },
-    light: { tokens: ["--device-meter-off", "--device-meter-on", "--device-hold", "--device-rec"], note: "Fifteen strokes round each knob collar, playback indicator on the LCD, and active space key light." },
+    bezel: { note: "Black, with a polished edge, round the player's own screen: dissolves on the Slab so the hairline regions sit straight on the glass." },
+    screen: { note: "One ground parted by hairlines: a path and live text input along the top, a parameter list with the spring-gliding blue accent bar on the left, and tactile keycaps across the footer." },
+    face: { name: "Stage", tokens: [], note: "A real CSS preserve-3d gridded chamber (draggable optical focus back wall + receding walls), seamless 3-wall wrap, and a morphable wireframe orb/eclipse whose glyphs curve via matrix3d." },
+    key: { note: "Five tactile keys in the footer (↑, ↓, ←, →, space) that step controls, adjust values, and toggle playback, sinking 2 px under a press." },
+    light: { tokens: ["--device-meter-off", "--device-rec"], note: "Beside the readout in the footer: glowing red while motion runs, dim when paused." },
+    glass: { note: "The screen's sheen and hairline edge, over the stage." },
   },
   spool: {
     screen: { tokens: ["--device-window"], note: "A roll of frames in raw WebGL2 over smoked glass. Spooling fast, the strip bends in an even arc, narrow through the middle and wide at the ends, as if round a drum." },
