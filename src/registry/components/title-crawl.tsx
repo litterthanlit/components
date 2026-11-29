@@ -2017,17 +2017,31 @@ function PerspectiveBrowser({
           </div>
         </div>
 
-        {/* MIDDLE HAIRLINE SPLIT: Left Spring-Bar Control List + Right Live 3D Stage */}
+        {/* MIDDLE HAIRLINE SPLIT: Left Live 3D Stage + Right Spring-Bar Control List */}
         <div
           className={cx(
             "relative flex min-h-0 flex-1",
             !fullscreen && "h-[14.1em] player:h-auto",
           )}
         >
-          {/* Left Control List with gliding blue accent bar */}
+          {/* Left Live 3D Stage Pane */}
+          <div
+            data-part={fullscreen ? undefined : "face"}
+            className="relative min-w-0 flex-1 overflow-hidden"
+          >
+            <PerspectiveStage
+              state={state}
+              onPatch={onPatch}
+              fullscreen={fullscreen}
+              transparentBg={!fullscreen}
+              className="h-full w-full"
+            />
+          </div>
+
+          {/* Right Control List with gliding blue accent bar (parted by 1px hairline) */}
           <div
             className={cx(
-              "relative shrink-0 overflow-hidden",
+              "relative shrink-0 overflow-hidden shadow-[inset_1px_0_0_var(--line)] drawn:border-l",
               fullscreen ? "w-[220px] sm:w-[252px]" : "w-[41%] max-w-[216px] min-w-[144px]",
             )}
           >
@@ -2084,20 +2098,6 @@ function PerspectiveBrowser({
                 </div>
               </div>
             </div>
-          </div>
-
-          {/* Right Live 3D Stage Pane (parted by 1px hairline) */}
-          <div
-            data-part={fullscreen ? undefined : "face"}
-            className="relative min-w-0 flex-1 overflow-hidden shadow-[inset_1px_0_0_var(--line)] drawn:border-l"
-          >
-            <PerspectiveStage
-              state={state}
-              onPatch={onPatch}
-              fullscreen={fullscreen}
-              transparentBg={!fullscreen}
-              className="h-full w-full"
-            />
           </div>
         </div>
 
