@@ -6,6 +6,12 @@ import { parts, type PartInfo } from "@/components/anatomy/parts";
  * enough. A study is listed here once its parts carry `data-part`.
  */
 export const anatomy: Record<string, Partial<Record<string, Partial<PartInfo>>>> = {
+  "title-crawl": {
+    screen: { note: "The 3D perspective stage: CSS 3D text driven by four camera springs and one frame loop, inside a clipped leaf so nothing spills or flattens." },
+    glass: { note: "A sheen over the stage and its recessed edge, where the light catches the glass." },
+    lcd: { note: "Black glass holding the state chip and a live text input, so any line typed flies immediately." },
+    light: { tokens: ["--device-meter-off", "--device-meter-on"], note: "On at once over the active camera rig, off at exit speed." },
+  },
   spool: {
     screen: { tokens: ["--device-window"], note: "A roll of frames in raw WebGL2 over smoked glass. Spooling fast, the strip bends in an even arc, narrow through the middle and wide at the ends, as if round a drum." },
     glass: { note: "A sheen over the screen and its edge, where the light catches the glass." },
