@@ -7,9 +7,9 @@ import { parts, type PartInfo } from "@/components/anatomy/parts";
  */
 export const anatomy: Record<string, Partial<Record<string, Partial<PartInfo>>>> = {
   "title-crawl": {
-    screen: { note: "The 3D perspective stage: CSS 3D text driven by four camera springs and one frame loop, inside a clipped leaf so nothing spills or flattens." },
+    screen: { note: "The 3D perspective stage: wide-angle CSS 3D text driven by six camera and vanishing-point springs inside a clipped leaf so nothing spills or flattens." },
     glass: { note: "A sheen over the stage and its recessed edge, where the light catches the glass." },
-    lcd: { note: "Black glass holding the state chip and a live text input, so any line typed flies immediately." },
+    lcd: { note: "Black glass holding the state chip, a live text input and the lens focal length in mm written straight by the spring." },
     light: { tokens: ["--device-meter-off", "--device-meter-on"], note: "On at once over the active camera rig, off at exit speed." },
   },
   spool: {
