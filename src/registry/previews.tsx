@@ -49,6 +49,7 @@ function demo(load: () => Promise<Module>): Demo {
 }
 
 export const previews: Record<string, Demo> = {
+  "title-crawl": demo(() => import("./components/title-crawl")),
   visualizer: demo(() => import("./components/visualizer")),
   "file-browser": demo(() => import("./components/file-browser")),
   // Spool plays the photographs in public/spool/ rather than its painted roll.
