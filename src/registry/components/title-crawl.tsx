@@ -125,15 +125,15 @@ const THEMES: Record<StudioTheme, ThemeTokens> = {
   slab: {
     label: "Glass",
     stageBg: "var(--device-pane-panel)",
-    wallFloor: "color-mix(in oklab, var(--ink) 3.4%, transparent)",
-    wallCeiling: "color-mix(in oklab, var(--ink) 1.2%, transparent)",
-    wallSide: "color-mix(in oklab, var(--ink) 2.1%, transparent)",
-    frameStroke: "color-mix(in oklab, var(--ink) 34%, transparent)",
-    gridStroke: "color-mix(in oklab, var(--ink) 14%, transparent)",
-    gridBackStroke: "color-mix(in oklab, var(--ink) 8%, transparent)",
-    focusStroke: "#d99b06",
-    focusFill: "color-mix(in oklab, #eab308 7%, transparent)",
-    focusGlow: "0 0 22px color-mix(in oklab, #eab308 16%, transparent)",
+    wallFloor: "color-mix(in oklab, var(--ink) 2.8%, transparent)",
+    wallCeiling: "color-mix(in oklab, var(--ink) 0.9%, transparent)",
+    wallSide: "color-mix(in oklab, var(--ink) 1.7%, transparent)",
+    frameStroke: "color-mix(in oklab, var(--ink) 17%, transparent)",
+    gridStroke: "color-mix(in oklab, var(--ink) 9%, transparent)",
+    gridBackStroke: "color-mix(in oklab, var(--ink) 6%, transparent)",
+    focusStroke: "var(--device-rec)",
+    focusFill: "transparent",
+    focusGlow: "none",
     textInk: "var(--ink)",
     bandWash: "transparent",
     fogBase: "var(--device-pane-panel)",
@@ -141,15 +141,15 @@ const THEMES: Record<StudioTheme, ThemeTokens> = {
   dark: {
     label: "Dark",
     stageBg: "#0c0d0f",
-    wallFloor: "rgba(255, 255, 255, 0.04)",
-    wallCeiling: "rgba(255, 255, 255, 0.015)",
-    wallSide: "rgba(255, 255, 255, 0.025)",
-    frameStroke: "rgba(244, 244, 246, 0.36)",
-    gridStroke: "rgba(244, 244, 246, 0.14)",
-    gridBackStroke: "rgba(244, 244, 246, 0.08)",
-    focusStroke: "#eab308",
-    focusFill: "rgba(234, 179, 8, 0.075)",
-    focusGlow: "0 0 32px rgba(234, 179, 8, 0.22)",
+    wallFloor: "rgba(255, 255, 255, 0.032)",
+    wallCeiling: "rgba(255, 255, 255, 0.01)",
+    wallSide: "rgba(255, 255, 255, 0.02)",
+    frameStroke: "rgba(244, 244, 246, 0.20)",
+    gridStroke: "rgba(244, 244, 246, 0.095)",
+    gridBackStroke: "rgba(244, 244, 246, 0.06)",
+    focusStroke: "#e5484d",
+    focusFill: "transparent",
+    focusGlow: "none",
     textInk: "#f3f4f6",
     bandWash: "transparent",
     fogBase: "#0c0d0f",
@@ -160,9 +160,9 @@ const THEMES: Record<StudioTheme, ThemeTokens> = {
     wallFloor: "rgba(20, 20, 22, 0.045)",
     wallCeiling: "rgba(20, 20, 22, 0.018)",
     wallSide: "rgba(20, 20, 22, 0.026)",
-    frameStroke: "rgba(20, 20, 22, 0.62)",
-    gridStroke: "rgba(20, 20, 22, 0.22)",
-    gridBackStroke: "rgba(20, 20, 22, 0.12)",
+    frameStroke: "rgba(20, 20, 22, 0.55)",
+    gridStroke: "rgba(20, 20, 22, 0.20)",
+    gridBackStroke: "rgba(20, 20, 22, 0.11)",
     focusStroke: "#eab308",
     focusFill: "rgba(234, 179, 8, 0.11)",
     focusGlow: "0 0 24px rgba(234, 179, 8, 0.22)",
@@ -388,9 +388,9 @@ function WallMarquee({
               style={{
                 color: textInk,
                 fontSize: `${wallFontSize}px`,
-                fontWeight: 600,
-                letterSpacing: `${track}em`,
-                lineHeight: 0.94,
+                fontWeight: 500,
+                letterSpacing: `${(track - 0.02).toFixed(3)}em`,
+                lineHeight: 0.96,
               }}
             >
               {Array.from({ length: repeatCount }, (_, k) => (
@@ -407,7 +407,7 @@ function WallMarquee({
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{
-            background: `linear-gradient(${fogDirection}, color-mix(in oklab, ${fogBase} ${fogPct}%, transparent) 0%, transparent 68%)`,
+            background: `linear-gradient(${fogDirection}, color-mix(in oklab, ${fogBase} ${fogPct}%, transparent) 0%, transparent 72%)`,
           }}
         />
       )}
@@ -473,9 +473,10 @@ export function PerspectiveStage({
     const el = stageRef.current;
     if (!el) return;
     const update = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setBoxSize({ w: r.width, h: r.height });
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setBoxSize({ w, h });
       }
     };
     update();
@@ -488,16 +489,17 @@ export function PerspectiveStage({
   const cleanText = state.text.trim() || "WE ARE OUTSIDE";
   const unitCopy = `${cleanText}   ·   `;
 
-  const roomW = Math.max(140, Math.round(boxSize.w * (fullscreen ? 0.86 : 0.88)));
-  const roomH = Math.max(96, Math.round(boxSize.h * (fullscreen ? 0.8 : 0.82)));
+  const isBlueprint = state.theme === "blueprint";
+  const roomW = Math.max(140, Math.round(boxSize.w * (isBlueprint ? 0.88 : 1)));
+  const roomH = Math.max(96, Math.round(boxSize.h * (isBlueprint ? 0.82 : 1)));
   const baseUnit = Math.min(roomW, roomH);
   const depthPx = Math.max(110, Math.round(baseUnit * state.depth));
   const lensPx = Math.max(130, Math.round(baseUnit * state.lens));
 
   const wallFontSize = Math.round(
-    (roomH / Math.max(1, state.bands * 1.15)) * 0.44 * state.size,
+    (roomH / Math.max(1, state.bands * 1.15)) * 0.29 * state.size,
   );
-  const verticalFontSize = Math.round(roomW * 0.088 * state.size);
+  const verticalFontSize = Math.round(roomW * 0.078 * state.size);
 
   const orbSlots = useMemo(() => {
     const basePhrase = `${cleanText} · `;
@@ -539,8 +541,9 @@ export function PerspectiveStage({
       last = now;
       const st = stateRef.current;
       const { w, h } = sizeRef.current;
-      const rW = Math.max(140, Math.round(w * (fullscreen ? 0.86 : 0.88)));
-      const rH = Math.max(96, Math.round(h * (fullscreen ? 0.8 : 0.82)));
+      const bp = st.theme === "blueprint";
+      const rW = Math.max(140, Math.round(w * (bp ? 0.88 : 1)));
+      const rH = Math.max(96, Math.round(h * (bp ? 0.82 : 1)));
       const unit = Math.min(rW, rH);
       const dPx = Math.max(110, Math.round(unit * st.depth));
 
@@ -690,7 +693,7 @@ export function PerspectiveStage({
               const pb = project(b);
               focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
             }
-          } else {
+          } else if (st.theme === "blueprint") {
             const coreR = Math.min(Rx, Ry) * 0.34;
             for (let i = 0; i < STEPS; i++) {
               const t0 = (i / STEPS) * Math.PI * 2;
@@ -786,8 +789,8 @@ export function PerspectiveStage({
               op = edgeFade * depthFade;
             }
           } else {
-            const backFloor = Math.max(0.08, 0.34 * (1 - st.fog * 0.78));
-            op = backFloor + Math.pow(frontness, 1.65) * (1 - backFloor);
+            const backFloor = Math.max(0.04, 0.16 * (1 - st.fog * 0.75));
+            op = backFloor + Math.pow(frontness, 2.2) * (1 - backFloor);
           }
 
           const glyphScale = 0.5;
@@ -931,9 +934,9 @@ export function PerspectiveStage({
         className="pointer-events-none invisible absolute left-0 top-0 whitespace-pre"
         style={{
           fontSize: `${wallFontSize}px`,
-          fontWeight: 600,
-          letterSpacing: `${state.track}em`,
-          lineHeight: 0.94,
+          fontWeight: 500,
+          letterSpacing: `${(state.track - 0.02).toFixed(3)}em`,
+          lineHeight: 0.96,
         }}
       >
         {unitCopy}
@@ -945,8 +948,8 @@ export function PerspectiveStage({
         style={{
           width: `${roomW * 0.88}px`,
           fontSize: `${verticalFontSize}px`,
-          fontWeight: 600,
-          letterSpacing: `${state.track}em`,
+          fontWeight: 500,
+          letterSpacing: `${(state.track - 0.02).toFixed(3)}em`,
           lineHeight: 1.15,
           paddingBottom: `${Math.round(verticalFontSize * 0.55)}px`,
         }}
@@ -963,7 +966,7 @@ export function PerspectiveStage({
             transform: `rotateX(${state.tilt.toFixed(1)}deg) rotateY(${state.pan.toFixed(1)}deg)`,
           }}
         >
-          {/* BACK WALL — OPTICAL FOCUS PLANE */}
+          {/* BACK WALL — OPTICAL FOCUS PLANE (Leica rangefinder brackets on Slab glass, yellow box in Blueprint) */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -973,7 +976,7 @@ export function PerspectiveStage({
               marginTop: `${-roomH / 2}px`,
               transform: `translate3d(0, 0, ${-depthPx}px)`,
               backgroundColor: state.showFocus ? theme.focusFill : "transparent",
-              boxShadow: state.showFocus
+              boxShadow: isBlueprint && state.showFocus
                 ? `inset 0 0 0 1.75px ${theme.focusStroke}, ${theme.focusGlow}`
                 : state.showGrid
                   ? `inset 0 0 0 1px ${theme.frameStroke}`
@@ -983,7 +986,7 @@ export function PerspectiveStage({
             <WallGridSvg
               divs={state.gridDivs}
               stroke={
-                state.showFocus
+                isBlueprint && state.showFocus
                   ? "color-mix(in oklab, #eab308 20%, transparent)"
                   : theme.gridBackStroke
               }
@@ -998,25 +1001,40 @@ export function PerspectiveStage({
                 preserveAspectRatio="none"
                 className="pointer-events-none absolute inset-0 h-full w-full"
               >
+                {/* Four precision optical corner focus brackets (Leica / Braun ground-glass reticle) */}
+                {!isBlueprint && (
+                  <g
+                    fill="none"
+                    stroke={dragging ? "var(--accent)" : theme.focusStroke}
+                    strokeWidth={1.15}
+                    vectorEffect="non-scaling-stroke"
+                    opacity={dragging ? 0.9 : 0.72}
+                  >
+                    <path d="M0.4 9 V0.4 H8" />
+                    <path d="M92 0.4 H99.6 V9" />
+                    <path d="M0.4 91 V99.6 H8" />
+                    <path d="M92 99.6 H99.6 V91" />
+                  </g>
+                )}
                 <line
                   x1={47.5}
                   y1={50}
                   x2={52.5}
                   y2={50}
-                  stroke={theme.focusStroke}
+                  stroke={dragging && !isBlueprint ? "var(--accent)" : theme.focusStroke}
                   strokeWidth={1.1}
                   vectorEffect="non-scaling-stroke"
-                  opacity={0.75}
+                  opacity={0.7}
                 />
                 <line
                   x1={50}
                   y1={46.5}
                   x2={50}
                   y2={53.5}
-                  stroke={theme.focusStroke}
+                  stroke={dragging && !isBlueprint ? "var(--accent)" : theme.focusStroke}
                   strokeWidth={1.1}
                   vectorEffect="non-scaling-stroke"
-                  opacity={0.75}
+                  opacity={0.7}
                 />
               </svg>
             )}
@@ -1231,8 +1249,8 @@ export function PerspectiveStage({
             )}
           </div>
 
-          {/* OUTER FRONT FRAME OUTLINE */}
-          {state.showGrid && (
+          {/* OUTER FRONT FRAME OUTLINE (Blueprint sketch mode only; Slab/Dark opens flush from pane edges) */}
+          {state.showGrid && isBlueprint && (
             <div
               className="pointer-events-none absolute left-1/2 top-1/2"
               style={{
@@ -1261,13 +1279,13 @@ export function PerspectiveStage({
               fill="none"
               stroke={theme.gridBackStroke}
               strokeWidth={1}
-              strokeDasharray="2.5 3.5"
+              strokeDasharray="2 3.5"
             />
             <path
               ref={orbRimRef}
               fill={theme.focusFill}
               stroke={theme.focusStroke}
-              strokeWidth={1.3}
+              strokeWidth={1.2}
               strokeDasharray="3.5 3"
             />
             <path
@@ -1279,8 +1297,9 @@ export function PerspectiveStage({
             <path
               ref={orbFocusRingRef}
               fill="none"
-              stroke={theme.focusStroke}
-              strokeWidth={1.75}
+              stroke={dragging && !isBlueprint ? "var(--accent)" : theme.focusStroke}
+              strokeWidth={1.15}
+              opacity={isBlueprint ? 0.9 : 0.62}
             />
           </svg>
 
@@ -1298,7 +1317,7 @@ export function PerspectiveStage({
                 style={{
                   color: theme.textInk,
                   fontSize: `${orbGlyphFontSize}px`,
-                  fontWeight: 600,
+                  fontWeight: 500,
                   lineHeight: 1,
                   backfaceVisibility: state.orbView === "inside" ? "hidden" : "visible",
                 }}
@@ -1309,6 +1328,14 @@ export function PerspectiveStage({
           </div>
         </>
       )}
+
+      {/* Whisper-quiet optical viewfinder telemetry */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute bottom-2 right-2.5 z-10 font-mono text-[9px] tabular-nums tracking-[0.04em] text-muted/60"
+      >
+        {Math.round(state.lens * 35)} mm · {state.depth.toFixed(2)}×
+      </span>
     </div>
   );
 }
