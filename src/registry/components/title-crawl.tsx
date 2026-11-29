@@ -1483,7 +1483,7 @@ export function PerspectiveStage({
               marginLeft: `${-depthPx / 2}px`,
               marginTop: `${-roomH / 2}px`,
               transform: `translate3d(${roomW / 2}px, 0, ${-depthPx / 2}px) rotateY(-90deg)`,
-              backgroundColor: theme.wallSide,
+              backgroundColor: state.showGrid ? theme.wallSide : "transparent",
               backfaceVisibility: "hidden",
             }}
           >
@@ -1519,7 +1519,7 @@ export function PerspectiveStage({
               marginLeft: `${-depthPx / 2}px`,
               marginTop: `${-roomH / 2}px`,
               transform: `translate3d(${-roomW / 2}px, 0, ${-depthPx / 2}px) rotateY(90deg)`,
-              backgroundColor: theme.wallSide,
+              backgroundColor: state.showGrid ? theme.wallSide : "transparent",
               backfaceVisibility: "hidden",
             }}
           >
@@ -1555,7 +1555,7 @@ export function PerspectiveStage({
               marginLeft: `${-roomW / 2}px`,
               marginTop: `${-depthPx / 2}px`,
               transform: `translate3d(0, ${roomH / 2}px, ${-depthPx / 2}px) rotateX(90deg)`,
-              backgroundColor: theme.wallFloor,
+              backgroundColor: state.showGrid ? theme.wallFloor : "transparent",
               backfaceVisibility: "hidden",
             }}
           >
@@ -1616,7 +1616,7 @@ export function PerspectiveStage({
               marginLeft: `${-roomW / 2}px`,
               marginTop: `${-depthPx / 2}px`,
               transform: `translate3d(0, ${-roomH / 2}px, ${-depthPx / 2}px) rotateX(-90deg)`,
-              backgroundColor: theme.wallCeiling,
+              backgroundColor: state.showGrid ? theme.wallCeiling : "transparent",
               backfaceVisibility: "hidden",
             }}
           >
@@ -1771,8 +1771,14 @@ type ControlRowDef = {
   label: string;
   valueText: string;
   icon: ReactNode;
+  kind: "slider" | "choice" | "toggle";
+  /** Normalized 0..1 fill ratio for slider rows */
+  ratio?: number;
+  /** On/Off state for toggle rows */
+  checked?: boolean;
   step: (dir: -1 | 1) => void;
-  scrub?: (dxPx: number) => void;
+  setRatio?: (t: number) => void;
+  reset?: () => void;
 };
 
 function Glyph({ d }: { d: string }) {
@@ -1878,12 +1884,55 @@ function FooterKey({
   );
 }
 
-function ControlRowContent({ row, bar }: { row: ControlRowDef; bar?: boolean }) {
+function ControlRowContent({
+  row,
+  bar,
+  onNudge,
+}: {
+  row: ControlRowDef;
+  bar?: boolean;
+  onNudge?: (dir: -1 | 1) => void;
+}) {
+  const fillPct =
+    row.kind === "slider" && typeof row.ratio === "number"
+      ? `${(clamp(row.ratio, 0, 1) * 100).toFixed(1)}%`
+      : null;
+
+  const stepBtnClass = cx(
+    "grid size-[1.35em] shrink-0 place-items-center rounded-[0.35em] transition-colors",
+    bar
+      ? "text-accent-ink/80"
+      : "text-muted/70 hover:bg-ink/[0.08] hover:text-ink cursor-pointer",
+  );
+
   return (
     <>
+      {/* Proportional level meter fill for every slider row */}
+      {fillPct !== null && (
+        <span
+          aria-hidden
+          className={cx(
+            "pointer-events-none absolute inset-x-[0.4em] overflow-hidden",
+            bar
+              ? "inset-y-[0.08em] rounded-[0.55em]"
+              : "inset-y-[0.14em] rounded-[0.45em]",
+          )}
+        >
+          <span
+            className={cx(
+              "block h-full",
+              bar
+                ? "bg-white/[0.18] shadow-[inset_-1.5px_0_0_rgba(255,255,255,0.65)]"
+                : "bg-ink/[0.045] shadow-[inset_-1px_0_0_color-mix(in_oklab,var(--ink)_14%,transparent)]",
+            )}
+            style={{ width: fillPct }}
+          />
+        </span>
+      )}
+
       <span
         className={cx(
-          "grid size-[1.1em] shrink-0 place-items-center",
+          "relative z-[1] grid size-[1.1em] shrink-0 place-items-center",
           bar ? "text-accent-ink" : "text-muted drawn:opacity-60!",
         )}
       >
@@ -1891,23 +1940,104 @@ function ControlRowContent({ row, bar }: { row: ControlRowDef; bar?: boolean }) 
       </span>
       <span
         className={cx(
-          "min-w-0 flex-1 truncate text-[0.96em] tracking-[-0.01em]",
+          "relative z-[1] min-w-0 flex-1 truncate text-[0.94em] tracking-[-0.01em]",
           bar ? "text-accent-ink font-medium" : "text-ink",
         )}
       >
         {row.label}
       </span>
-      <span
-        className={cx(
-          "shrink-0 text-right font-mono text-[0.78em] tabular-nums",
-          bar ? "text-accent-ink/90" : "text-muted drawn:opacity-60!",
-        )}
-      >
-        {row.valueText}
-      </span>
+
+      {/* Right-side tactile control readout */}
+      {row.kind === "toggle" ? (
+        <span
+          className={cx(
+            "relative z-[1] flex shrink-0 items-center gap-[0.42em] pr-[0.15em] font-mono text-[0.76em] tabular-nums",
+            bar
+              ? "text-accent-ink"
+              : row.checked
+                ? "text-ink"
+                : "text-muted/75",
+          )}
+        >
+          <span
+            aria-hidden
+            className={cx(
+              "size-[0.45em] rounded-full transition-colors",
+              row.checked
+                ? bar
+                  ? "bg-accent-ink shadow-[0_0_0.35em_rgba(255,255,255,0.65)]"
+                  : "bg-accent shadow-[0_0_0.35em_color-mix(in_oklab,var(--accent)_45%,transparent)]"
+                : bar
+                  ? "ring-1 ring-accent-ink/60"
+                  : "ring-1 ring-muted/55",
+            )}
+          />
+          {row.valueText}
+        </span>
+      ) : (
+        <span className="relative z-[1] flex shrink-0 items-center gap-[0.12em]">
+          {bar ? (
+            <span aria-hidden className={stepBtnClass}>
+              <svg viewBox="0 0 12 12" className="size-[0.75em] fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.7]">
+                {row.kind === "slider" ? <path d="M2.5 6h7" /> : <path d="M7.5 3 4.5 6l3 3" />}
+              </svg>
+            </span>
+          ) : (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Decrease ${row.label}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.button !== 0) return;
+                onNudge?.(-1);
+              }}
+              className={stepBtnClass}
+            >
+              <svg viewBox="0 0 12 12" className="size-[0.75em] fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.7]">
+                {row.kind === "slider" ? <path d="M2.5 6h7" /> : <path d="M7.5 3 4.5 6l3 3" />}
+              </svg>
+            </button>
+          )}
+          <span
+            className={cx(
+              "min-w-[3.4em] text-center font-mono text-[0.76em] tabular-nums",
+              bar ? "text-accent-ink" : "text-muted drawn:opacity-60!",
+            )}
+          >
+            {row.valueText}
+          </span>
+          {bar ? (
+            <span aria-hidden className={stepBtnClass}>
+              <svg viewBox="0 0 12 12" className="size-[0.75em] fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.7]">
+                {row.kind === "slider" ? <path d="M2.5 6h7M6 2.5v7" /> : <path d="M4.5 3 7.5 6l-3 3" />}
+              </svg>
+            </span>
+          ) : (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={`Increase ${row.label}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.button !== 0) return;
+                onNudge?.(1);
+              }}
+              className={stepBtnClass}
+            >
+              <svg viewBox="0 0 12 12" className="size-[0.75em] fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.7]">
+                {row.kind === "slider" ? <path d="M2.5 6h7M6 2.5v7" /> : <path d="M4.5 3 7.5 6l-3 3" />}
+              </svg>
+            </button>
+          )}
+        </span>
+      )}
     </>
   );
 }
+
+const norm = (val: number, min: number, max: number) =>
+  clamp((val - min) / (max - min), 0, 1);
 
 function buildControlRows(
   state: PlaygroundState,
@@ -1943,6 +2073,7 @@ function buildControlRows(
       label: "Space",
       valueText: SPACE_LABELS[state.space],
       icon: SPACE_ICONS[state.space],
+      kind: "choice",
       step: (dir) => {
         const idx = SPACES.indexOf(state.space);
         selectSpace(SPACES[mod(idx + dir, SPACES.length)]);
@@ -1957,6 +2088,7 @@ function buildControlRows(
       label: "Wall",
       valueText: WALL_LABELS[state.wall],
       icon: ICONS.wall,
+      kind: "choice",
       step: (dir) => {
         const idx = WALLS.indexOf(state.wall);
         const next = WALLS[mod(idx + dir, WALLS.length)];
@@ -1971,6 +2103,7 @@ function buildControlRows(
         label: "View",
         valueText: state.orbView === "inside" ? "Inside" : "Outside",
         icon: ICONS.orb,
+        kind: "choice",
         step: () => patch({ orbView: state.orbView === "outside" ? "inside" : "outside" }),
       },
       {
@@ -1978,15 +2111,12 @@ function buildControlRows(
         label: "Morph",
         valueText: orbPresetLabel,
         icon: ICONS.morph,
+        kind: "choice",
         step: (dir) => {
           const idx = orbPresetIndex >= 0 ? orbPresetIndex : 1;
           const next = ORB_PRESETS[mod(idx + dir, ORB_PRESETS.length)];
           patch({ ellipseX: next.ellipseX, ellipseY: next.ellipseY });
         },
-        scrub: (dx) =>
-          patch({
-            ellipseX: Number(clamp(state.ellipseX + dx * 0.008, 0.45, 1.85).toFixed(2)),
-          }),
       },
     );
   } else if (state.space === "helix") {
@@ -1996,20 +2126,26 @@ function buildControlRows(
         label: "Turns",
         valueText: `${state.helixTurns.toFixed(1)}×`,
         icon: ICONS.helix,
+        kind: "slider",
+        ratio: norm(state.helixTurns, 1.2, 4.5),
         step: (dir) =>
-          patch({ helixTurns: Number(clamp(state.helixTurns + dir * 0.3, 1.2, 4.5).toFixed(1)) }),
-        scrub: (dx) =>
-          patch({ helixTurns: Number(clamp(state.helixTurns + dx * 0.015, 1.2, 4.5).toFixed(2)) }),
+          patch({ helixTurns: Number(clamp(state.helixTurns + dir * 0.2, 1.2, 4.5).toFixed(1)) }),
+        setRatio: (t) =>
+          patch({ helixTurns: Number((1.2 + t * (4.5 - 1.2)).toFixed(2)) }),
+        reset: () => patch({ helixTurns: INITIAL_STATE.helixTurns }),
       },
       {
         id: "taper",
         label: "Taper",
         valueText: `${Math.round(state.helixTaper * 100)}%`,
         icon: ICONS.depth,
+        kind: "slider",
+        ratio: norm(state.helixTaper, 0, 0.78),
         step: (dir) =>
-          patch({ helixTaper: Number(clamp(state.helixTaper + dir * 0.1, 0, 0.78).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ helixTaper: Number(clamp(state.helixTaper + dx * 0.005, 0, 0.78).toFixed(2)) }),
+          patch({ helixTaper: Number(clamp(state.helixTaper + dir * 0.05, 0, 0.78).toFixed(2)) }),
+        setRatio: (t) =>
+          patch({ helixTaper: Number((t * 0.78).toFixed(2)) }),
+        reset: () => patch({ helixTaper: INITIAL_STATE.helixTaper }),
       },
     );
   } else if (state.space === "drum") {
@@ -2019,6 +2155,7 @@ function buildControlRows(
         label: "View",
         valueText: state.orbView === "inside" ? "Inside" : "Outside",
         icon: ICONS.drum,
+        kind: "choice",
         step: () => patch({ orbView: state.orbView === "outside" ? "inside" : "outside" }),
       },
       {
@@ -2026,10 +2163,13 @@ function buildControlRows(
         label: "Stretch",
         valueText: `${state.ellipseX.toFixed(2)}×`,
         icon: ICONS.morph,
+        kind: "slider",
+        ratio: norm(state.ellipseX, 0.55, 1.85),
         step: (dir) =>
-          patch({ ellipseX: Number(clamp(state.ellipseX + dir * 0.12, 0.55, 1.85).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ ellipseX: Number(clamp(state.ellipseX + dx * 0.008, 0.55, 1.85).toFixed(2)) }),
+          patch({ ellipseX: Number(clamp(state.ellipseX + dir * 0.08, 0.55, 1.85).toFixed(2)) }),
+        setRatio: (t) =>
+          patch({ ellipseX: Number((0.55 + t * (1.85 - 0.55)).toFixed(2)) }),
+        reset: () => patch({ ellipseX: INITIAL_STATE.ellipseX }),
       },
     );
   } else if (state.space === "wave") {
@@ -2039,6 +2179,7 @@ function buildControlRows(
         label: "Surface",
         valueText: WAVE_LABELS[state.waveOrient],
         icon: ICONS.wave,
+        kind: "choice",
         step: (dir) => {
           const idx = WAVE_ORIENTS.indexOf(state.waveOrient);
           const next = WAVE_ORIENTS[mod(idx + dir, WAVE_ORIENTS.length)];
@@ -2054,20 +2195,26 @@ function buildControlRows(
         label: "Wave",
         valueText: `${Math.round(state.waveAmp * 100)}%`,
         icon: ICONS.tilt,
+        kind: "slider",
+        ratio: norm(state.waveAmp, 0, 1),
         step: (dir) =>
-          patch({ waveAmp: Number(clamp(state.waveAmp + dir * 0.12, 0, 1).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ waveAmp: Number(clamp(state.waveAmp + dx * 0.006, 0, 1).toFixed(2)) }),
+          patch({ waveAmp: Number(clamp(state.waveAmp + dir * 0.05, 0, 1).toFixed(2)) }),
+        setRatio: (t) =>
+          patch({ waveAmp: Number(t.toFixed(2)) }),
+        reset: () => patch({ waveAmp: INITIAL_STATE.waveAmp }),
       },
       {
         id: "freq",
         label: "Ripples",
         valueText: `${state.waveFreq.toFixed(1)}×`,
         icon: ICONS.bands,
+        kind: "slider",
+        ratio: norm(state.waveFreq, 0.5, 4.5),
         step: (dir) =>
-          patch({ waveFreq: Number(clamp(state.waveFreq + dir * 0.5, 1, 4).toFixed(1)) }),
-        scrub: (dx) =>
-          patch({ waveFreq: Number(clamp(state.waveFreq + dx * 0.015, 1, 4).toFixed(1)) }),
+          patch({ waveFreq: Number(clamp(state.waveFreq + dir * 0.2, 0.5, 4.5).toFixed(1)) }),
+        setRatio: (t) =>
+          patch({ waveFreq: Number((0.5 + t * 4.0).toFixed(2)) }),
+        reset: () => patch({ waveFreq: INITIAL_STATE.waveFreq }),
       },
     );
   }
@@ -2078,20 +2225,26 @@ function buildControlRows(
       label: "Depth",
       valueText: `${state.depth.toFixed(2)}×`,
       icon: ICONS.depth,
+      kind: "slider",
+      ratio: norm(state.depth, 0.45, 2.8),
       step: (dir) =>
-        patch({ depth: Number(clamp(state.depth + dir * 0.15, 0.45, 2.8).toFixed(2)) }),
-      scrub: (dx) =>
-        patch({ depth: Number(clamp(state.depth + dx * 0.012, 0.45, 2.8).toFixed(2)) }),
+        patch({ depth: Number(clamp(state.depth + dir * 0.1, 0.45, 2.8).toFixed(2)) }),
+      setRatio: (t) =>
+        patch({ depth: Number((0.45 + t * (2.8 - 0.45)).toFixed(2)) }),
+      reset: () => patch({ depth: INITIAL_STATE.depth }),
     },
     {
       id: "lens",
       label: "Lens",
       valueText: `${Math.round(state.lens * 35)} mm`,
       icon: ICONS.lens,
+      kind: "slider",
+      ratio: norm(state.lens, 0.48, 2.2),
       step: (dir) =>
-        patch({ lens: Number(clamp(state.lens + dir * 0.1, 0.48, 2.2).toFixed(2)) }),
-      scrub: (dx) =>
-        patch({ lens: Number(clamp(state.lens + dx * 0.009, 0.48, 2.2).toFixed(2)) }),
+        patch({ lens: Number(clamp(state.lens + dir * 0.08, 0.48, 2.2).toFixed(2)) }),
+      setRatio: (t) =>
+        patch({ lens: Number((0.48 + t * (2.2 - 0.48)).toFixed(2)) }),
+      reset: () => patch({ lens: INITIAL_STATE.lens }),
     },
   );
 
@@ -2102,20 +2255,26 @@ function buildControlRows(
         label: "Ellipse X",
         valueText: `${state.ellipseX.toFixed(2)}×`,
         icon: ICONS.pan,
+        kind: "slider",
+        ratio: norm(state.ellipseX, 0.45, 1.85),
         step: (dir) =>
-          patch({ ellipseX: Number(clamp(state.ellipseX + dir * 0.08, 0.45, 1.85).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ ellipseX: Number(clamp(state.ellipseX + dx * 0.008, 0.45, 1.85).toFixed(2)) }),
+          patch({ ellipseX: Number(clamp(state.ellipseX + dir * 0.06, 0.45, 1.85).toFixed(2)) }),
+        setRatio: (t) =>
+          patch({ ellipseX: Number((0.45 + t * (1.85 - 0.45)).toFixed(2)) }),
+        reset: () => patch({ ellipseX: INITIAL_STATE.ellipseX }),
       },
       {
         id: "ellipseY",
         label: "Ellipse Y",
         valueText: `${state.ellipseY.toFixed(2)}×`,
         icon: ICONS.tilt,
+        kind: "slider",
+        ratio: norm(state.ellipseY, 0.35, 1.45),
         step: (dir) =>
-          patch({ ellipseY: Number(clamp(state.ellipseY + dir * 0.08, 0.35, 1.45).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ ellipseY: Number(clamp(state.ellipseY + dx * 0.007, 0.35, 1.45).toFixed(2)) }),
+          patch({ ellipseY: Number(clamp(state.ellipseY + dir * 0.06, 0.35, 1.45).toFixed(2)) }),
+        setRatio: (t) =>
+          patch({ ellipseY: Number((0.35 + t * (1.45 - 0.35)).toFixed(2)) }),
+        reset: () => patch({ ellipseY: INITIAL_STATE.ellipseY }),
       },
     );
   } else if (fullSet) {
@@ -2125,16 +2284,28 @@ function buildControlRows(
         label: "Pan",
         valueText: `${state.pan > 0 ? "+" : ""}${state.pan}°`,
         icon: ICONS.pan,
-        step: (dir) => patch({ pan: clamp(state.pan + dir * 5, -35, 35) }),
-        scrub: (dx) => patch({ pan: Math.round(clamp(state.pan + dx * 0.35, -35, 35)) }),
+        kind: "slider",
+        ratio: norm(state.pan, -35, 35),
+        step: (dir) => patch({ pan: clamp(state.pan + dir * 3, -35, 35) }),
+        setRatio: (t) => {
+          const v = Math.round(-35 + t * 70);
+          patch({ pan: Math.abs(v) <= 2 ? 0 : v });
+        },
+        reset: () => patch({ pan: 0 }),
       },
       {
         id: "tilt",
         label: "Tilt",
         valueText: `${state.tilt > 0 ? "+" : ""}${state.tilt}°`,
         icon: ICONS.tilt,
-        step: (dir) => patch({ tilt: clamp(state.tilt + dir * 5, -30, 30) }),
-        scrub: (dx) => patch({ tilt: Math.round(clamp(state.tilt + dx * 0.3, -30, 30)) }),
+        kind: "slider",
+        ratio: norm(state.tilt, -30, 30),
+        step: (dir) => patch({ tilt: clamp(state.tilt + dir * 3, -30, 30) }),
+        setRatio: (t) => {
+          const v = Math.round(-30 + t * 60);
+          patch({ tilt: Math.abs(v) <= 2 ? 0 : v });
+        },
+        reset: () => patch({ tilt: 0 }),
       },
     );
   }
@@ -2148,51 +2319,73 @@ function buildControlRows(
           ? "Freeze"
           : `${state.speed < 0 ? "−" : "+"}${Math.abs(state.speed).toFixed(1)}×`,
       icon: ICONS.speed,
-      step: (dir) =>
-        patch({ speed: Number(clamp(state.speed + dir * 0.25, -2.2, 3.0).toFixed(2)) }),
-      scrub: (dx) =>
-        patch({ speed: Number(clamp(state.speed + dx * 0.02, -2.2, 3.0).toFixed(2)) }),
+      kind: "slider",
+      ratio: norm(state.speed, -2.0, 2.5),
+      step: (dir) => {
+        const next = Number(clamp(state.speed + dir * 0.15, -2.0, 2.5).toFixed(2));
+        patch({ speed: Math.abs(next) < 0.08 ? 0 : next });
+      },
+      setRatio: (t) => {
+        const v = Number((-2.0 + t * 4.5).toFixed(2));
+        patch({ speed: Math.abs(v) < 0.08 ? 0 : v });
+      },
+      reset: () => patch({ speed: INITIAL_STATE.speed }),
     },
     {
       id: "size",
       label: "Size",
       valueText: `${Math.round(state.size * 100)}%`,
       icon: ICONS.size,
+      kind: "slider",
+      ratio: norm(state.size, 0.55, 1.65),
       step: (dir) =>
-        patch({ size: Number(clamp(state.size + dir * 0.1, 0.55, 1.65).toFixed(2)) }),
-      scrub: (dx) =>
-        patch({ size: Number(clamp(state.size + dx * 0.007, 0.55, 1.65).toFixed(2)) }),
+        patch({ size: Number(clamp(state.size + dir * 0.05, 0.55, 1.65).toFixed(2)) }),
+      setRatio: (t) =>
+        patch({ size: Number((0.55 + t * (1.65 - 0.55)).toFixed(2)) }),
+      reset: () => patch({ size: INITIAL_STATE.size }),
     },
     {
       id: "bands",
       label: "Bands",
       valueText: `${state.bands} ${state.bands === 1 ? "row" : "rows"}`,
       icon: ICONS.bands,
+      kind: "choice",
       step: (dir) => patch({ bands: clamp(state.bands + dir, 1, 3) }),
     },
     {
       id: "grid",
       label: "Grid",
-      valueText: state.showGrid ? `${state.gridDivs}×${state.gridDivs}` : "Off",
+      valueText: state.showGrid ? "On" : "Off",
       icon: ICONS.grid,
-      step: (dir) => {
-        if (!state.showGrid) {
-          patch({ showGrid: true });
-        } else if (dir < 0 && state.gridDivs <= 2) {
-          patch({ showGrid: false });
-        } else {
-          patch({ gridDivs: clamp(state.gridDivs + dir, 2, 8) });
-        }
-      },
-    },
-    {
-      id: "focus",
-      label: "Focus",
-      valueText: state.showFocus ? "On" : "Off",
-      icon: ICONS.focus,
-      step: () => patch({ showFocus: !state.showFocus }),
+      kind: "toggle",
+      checked: state.showGrid,
+      step: () => patch({ showGrid: !state.showGrid }),
     },
   );
+
+  if (fullSet && state.showGrid) {
+    rows.push({
+      id: "gridDivs",
+      label: "Grid Density",
+      valueText: `${state.gridDivs}×${state.gridDivs}`,
+      icon: ICONS.grid,
+      kind: "slider",
+      ratio: norm(state.gridDivs, 2, 8),
+      step: (dir) => patch({ gridDivs: clamp(state.gridDivs + dir, 2, 8) }),
+      setRatio: (t) => patch({ gridDivs: Math.round(2 + t * 6) }),
+      reset: () => patch({ gridDivs: INITIAL_STATE.gridDivs }),
+    });
+  }
+
+  rows.push({
+    id: "focus",
+    label: "Focus",
+    valueText: state.showFocus ? "On" : "Off",
+    icon: ICONS.focus,
+    kind: "toggle",
+    checked: state.showFocus,
+    step: () => patch({ showFocus: !state.showFocus }),
+  });
 
   if (fullSet) {
     rows.push(
@@ -2201,16 +2394,19 @@ function buildControlRows(
         label: "Depth Fog",
         valueText: `${Math.round(state.fog * 100)}%`,
         icon: ICONS.fog,
+        kind: "slider",
+        ratio: norm(state.fog, 0, 1),
         step: (dir) =>
-          patch({ fog: Number(clamp(state.fog + dir * 0.1, 0, 1).toFixed(2)) }),
-        scrub: (dx) =>
-          patch({ fog: Number(clamp(state.fog + dx * 0.006, 0, 1).toFixed(2)) }),
+          patch({ fog: Number(clamp(state.fog + dir * 0.05, 0, 1).toFixed(2)) }),
+        setRatio: (t) => patch({ fog: Number(t.toFixed(2)) }),
+        reset: () => patch({ fog: INITIAL_STATE.fog }),
       },
       {
         id: "theme",
         label: "Finish",
         valueText: THEMES[state.theme].label,
         icon: ICONS.theme,
+        kind: "choice",
         step: (dir) => {
           const list: StudioTheme[] = ["slab", "dark", "blueprint"];
           patch({ theme: list[mod(list.indexOf(state.theme) + dir, list.length)] });
@@ -2241,12 +2437,22 @@ function PerspectiveBrowser({
   const overlayRef = useRef<HTMLDivElement>(null);
   const barSpring = useRef<Spring | null>(null);
   const placed = useRef(false);
-  const hoverPos = useRef({ x: -1, y: -1 });
-  const scrubRef = useRef<{ active: boolean; rowId: string; lastX: number; moved: boolean }>({
+  const scrubRef = useRef<{
+    active: boolean;
+    rowId: string;
+    wasSelected: boolean;
+    startX: number;
+    startRatio: number;
+    moved: boolean;
+    lastBucket: number;
+  }>({
     active: false,
     rowId: "",
-    lastX: 0,
+    wasSelected: false,
+    startX: 0,
+    startRatio: 0,
     moved: false,
+    lastBucket: -1,
   });
 
   const ids = useId();
@@ -2311,6 +2517,13 @@ function PerspectiveBrowser({
     }
   };
 
+  const nudgeRow = (row: ControlRowDef, i: number, dir: -1 | 1) => {
+    if (i !== currentIdx) setSelectedId(row.id);
+    play("tick", { gain: 0.75, pitch: dir > 0 ? 1.04 : 0.96 });
+    flashBar();
+    row.step(dir);
+  };
+
   const adjustActive = (dir: -1 | 1) => {
     play("tick", { gain: 0.75, pitch: dir > 0 ? 1.04 : 0.96 });
     flashBar();
@@ -2320,6 +2533,11 @@ function PerspectiveBrowser({
   const togglePlay = () => {
     play("press");
     onPatch({ playing: !state.playing });
+  };
+
+  const toggleGrid = () => {
+    play("press", { gain: 0.65 });
+    onPatch({ showGrid: !state.showGrid });
   };
 
   const onListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -2346,6 +2564,13 @@ function PerspectiveBrowser({
         holdCap("space", true);
         togglePlay();
       }
+    } else if (e.key === "g" || e.key === "G") {
+      e.preventDefault();
+      toggleGrid();
+    } else if (e.key === "f" || e.key === "F") {
+      e.preventDefault();
+      play("press", { gain: 0.6 });
+      onPatch({ showFocus: !state.showFocus });
     }
   };
 
@@ -2360,46 +2585,73 @@ function PerspectiveBrowser({
   const onRowPointerDown = (e: ReactPointerEvent<HTMLDivElement>, row: ControlRowDef, i: number) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (i !== currentIdx) {
+    const wasSelected = i === currentIdx;
+    if (!wasSelected) {
       play("tick", { gain: 0.5, pitch: detent() });
       setSelectedId(row.id);
     }
-    scrubRef.current = { active: true, rowId: row.id, lastX: e.clientX, moved: false };
+    const startRatio = row.ratio ?? 0.5;
+    scrubRef.current = {
+      active: true,
+      rowId: row.id,
+      wasSelected,
+      startX: e.clientX,
+      startRatio,
+      moved: false,
+      lastBucket: Math.round(startRatio * 20),
+    };
     focusQuietly(listRef.current);
   };
 
-  const onRowPointerMove = (e: ReactPointerEvent<HTMLDivElement>, row: ControlRowDef, i: number) => {
-    if (scrubRef.current.active && scrubRef.current.rowId === row.id) {
-      const dx = e.clientX - scrubRef.current.lastX;
-      if (Math.abs(dx) >= 3) {
-        scrubRef.current.lastX = e.clientX;
-        scrubRef.current.moved = true;
-        if (row.scrub) {
-          row.scrub(dx);
-        } else if (Math.abs(dx) >= 18) {
-          row.step(dx > 0 ? 1 : -1);
-          play("tick", { gain: 0.6, pitch: detent() });
-        }
+  const onRowPointerMove = (e: ReactPointerEvent<HTMLDivElement>, row: ControlRowDef) => {
+    const s = scrubRef.current;
+    if (!s.active || s.rowId !== row.id) return;
+    const dx = e.clientX - s.startX;
+    if (!s.moved && Math.abs(dx) < 3) return;
+    s.moved = true;
+
+    if (row.kind === "slider" && row.setRatio) {
+      // Smooth continuous drag across row width; hold Shift for 3.5× finer micro-tuning
+      const span = e.shiftKey ? 540 : 155;
+      const nextRatio = clamp(s.startRatio + dx / span, 0, 1);
+      row.setRatio(nextRatio);
+      const bucket = Math.round(nextRatio * 20);
+      if (bucket !== s.lastBucket) {
+        s.lastBucket = bucket;
+        play("tick", { gain: 0.35, pitch: 0.92 + nextRatio * 0.2 });
       }
-      return;
-    }
-    if (e.pointerType !== "mouse") return;
-    if (e.clientX === hoverPos.current.x && e.clientY === hoverPos.current.y) return;
-    hoverPos.current = { x: e.clientX, y: e.clientY };
-    if (i !== currentIdx) {
-      play("tick", { gain: 0.35, pitch: detent() });
-      setSelectedId(row.id);
+    } else if (row.kind === "choice" && Math.abs(dx) >= 24) {
+      s.startX = e.clientX;
+      row.step(dx > 0 ? 1 : -1);
+      play("tick", { gain: 0.6, pitch: detent() });
     }
   };
 
   const onRowPointerUp = (e: ReactPointerEvent<HTMLDivElement>, row: ControlRowDef) => {
-    if (!scrubRef.current.active || scrubRef.current.rowId !== row.id) return;
-    const didMove = scrubRef.current.moved;
-    scrubRef.current.active = false;
+    const s = scrubRef.current;
+    if (!s.active || s.rowId !== row.id) return;
+    const didMove = s.moved;
+    s.active = false;
     if (!didMove) {
-      play("select", { gain: 0.55 });
+      if (row.kind === "toggle") {
+        // One click immediately toggles Grid / Focus On <-> Off
+        play("press", { gain: 0.6 });
+        flashBar();
+        row.step(1);
+      } else if (row.kind === "choice") {
+        play("select", { gain: 0.55 });
+        flashBar();
+        row.step(1);
+      }
+      // For sliders, clicking the label selects cleanly without jumping; drag or use -/+ to tune
+    }
+  };
+
+  const onRowDoubleClick = (row: ControlRowDef) => {
+    if (row.kind === "slider" && row.reset) {
+      play("press", { gain: 0.6 });
       flashBar();
-      row.step(1);
+      row.reset();
     }
   };
 
@@ -2417,7 +2669,7 @@ function PerspectiveBrowser({
               : `Wave · ${WAVE_LABELS[state.waveOrient]}`;
 
   const rowClass =
-    "absolute inset-x-0 flex h-(--row) items-center gap-[0.6em] pl-[0.95em] pr-[0.95em] select-none";
+    "absolute inset-x-0 flex h-(--row) items-center gap-[0.5em] pl-[0.9em] pr-[0.7em] select-none";
 
   const isCustomDark = fullscreen && state.theme === "dark";
   const isBlueprint = fullscreen && state.theme === "blueprint";
@@ -2470,7 +2722,7 @@ function PerspectiveBrowser({
         )}
       >
         {/* TOP PATH BAR */}
-        <div className="flex h-[2.6em] shrink-0 items-center justify-between gap-3 px-[1.05em] text-muted shadow-[0_1px_0_var(--line)] drawn:border-b">
+        <div className="flex h-[2.6em] shrink-0 items-center justify-between gap-2.5 px-[1.05em] text-muted shadow-[0_1px_0_var(--line)] drawn:border-b">
           <div className="flex min-w-0 items-center gap-[0.45em] text-[0.92em] tracking-[-0.01em]">
             {fullscreen ? (
               <Link href="/" className="transition-colors hover:text-ink">
@@ -2495,7 +2747,7 @@ function PerspectiveBrowser({
             <span className="truncate font-medium text-ink">{crumbTail}</span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             <label htmlFor={inputId} className="sr-only">
               Stage text
             </label>
@@ -2507,8 +2759,32 @@ function PerspectiveBrowser({
               onChange={(e) => onPatch({ text: e.target.value })}
               maxLength={56}
               placeholder="TYPE TEXT"
-              className="w-[10.5em] truncate bg-transparent text-right font-mono text-[0.78em] uppercase tracking-[0.06em] text-muted outline-none transition-colors focus:text-ink sm:w-[15em]"
+              className="w-[9.5em] truncate bg-transparent text-right font-mono text-[0.78em] uppercase tracking-[0.06em] text-muted outline-none transition-colors focus:text-ink sm:w-[14em]"
             />
+
+            {/* Instant 1-click Grid toggle */}
+            <button
+              type="button"
+              onClick={toggleGrid}
+              aria-pressed={state.showGrid}
+              title="Toggle grid guidelines (G)"
+              className={cx(
+                "flex cursor-pointer items-center gap-[0.38em] rounded-[0.42em] border px-[0.52em] py-[0.22em] text-[0.78em] transition-all",
+                state.showGrid
+                  ? "border-(--line) bg-ink/[0.05] text-ink"
+                  : "border-transparent text-muted/60 hover:border-(--line) hover:text-muted",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cx(
+                  "size-[0.42em] rounded-full transition-colors",
+                  state.showGrid ? "bg-accent" : "ring-1 ring-current opacity-60",
+                )}
+              />
+              <span>Grid</span>
+            </button>
+
             {fullscreen ? (
               <button
                 type="button"
@@ -2557,7 +2833,7 @@ function PerspectiveBrowser({
           <div
             className={cx(
               "relative shrink-0 overflow-hidden shadow-[inset_1px_0_0_var(--line)] drawn:border-l",
-              fullscreen ? "w-[220px] sm:w-[252px]" : "w-[41%] max-w-[216px] min-w-[144px]",
+              fullscreen ? "w-[236px] sm:w-[268px]" : "w-[43%] max-w-[232px] min-w-[158px]",
             )}
           >
             <div
@@ -2579,13 +2855,28 @@ function PerspectiveBrowser({
                     aria-selected={i === currentIdx}
                     data-row={i}
                     onPointerDown={(e) => onRowPointerDown(e, row, i)}
-                    onPointerMove={(e) => onRowPointerMove(e, row, i)}
+                    onPointerMove={(e) => onRowPointerMove(e, row)}
                     onPointerUp={(e) => onRowPointerUp(e, row)}
                     onPointerCancel={(e) => onRowPointerUp(e, row)}
-                    className={cx(rowClass, row.scrub ? "cursor-ew-resize" : "cursor-pointer")}
+                    onDoubleClick={() => onRowDoubleClick(row)}
+                    title={
+                      row.kind === "slider"
+                        ? "Drag horizontally to tune (Shift for fine) · Double-click to reset"
+                        : row.kind === "toggle"
+                          ? "Click to toggle"
+                          : "Click arrows or row to switch"
+                    }
+                    className={cx(
+                      rowClass,
+                      row.kind === "slider" ? "cursor-ew-resize" : "cursor-pointer",
+                      "hover:bg-ink/[0.025]",
+                    )}
                     style={{ top: `calc(${i} * var(--row))` }}
                   >
-                    <ControlRowContent row={row} />
+                    <ControlRowContent
+                      row={row}
+                      onNudge={(dir) => nudgeRow(row, i, dir)}
+                    />
                   </div>
                 ))}
 
@@ -2594,7 +2885,7 @@ function PerspectiveBrowser({
                   ref={overlayRef}
                   aria-hidden
                   data-bar
-                  className="group/bar pointer-events-none absolute inset-0 text-accent-ink"
+                  className="group/bar pointer-events-none absolute inset-0 z-10 text-accent-ink"
                   style={{ clipPath: BAR_CLIP }}
                 >
                   <div
@@ -2681,11 +2972,24 @@ export function TitleCrawlFullscreen() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.altKey || e.ctrlKey) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       if (e.key === "r" || e.key === "R") {
         play("press");
         reset();
+      } else if (e.key === "g" || e.key === "G") {
+        e.preventDefault();
+        play("press", { gain: 0.65 });
+        setState((prev) => ({ ...prev, showGrid: !prev.showGrid }));
+      } else if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        play("press", { gain: 0.6 });
+        setState((prev) => ({ ...prev, showFocus: !prev.showFocus }));
+      } else if (e.key === " " && !e.repeat) {
+        e.preventDefault();
+        play("press");
+        setState((prev) => ({ ...prev, playing: !prev.playing }));
       }
     };
     window.addEventListener("keydown", onKey);
