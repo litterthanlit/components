@@ -18,24 +18,25 @@ import { createSpring, focusQuietly, springs, type Spring } from "@/design-syste
 import { hostTransport, play } from "@/lib/sound";
 
 /* ───────────────────────────────────────────────────────────────────────────
- * Perspective Chamber & Morphable Ellipsoid Orb — with File-Browser Controls
+ * Title Crawl — Six 3D Spatial Typography Playgrounds
  *
- * Regions of one ground parted by 1px hairlines (matching the Slab player's
- * own screens like File Browser):
- *   - Top path bar: breadcrumb (`Title Crawl / Box · Right`) + live copy input
- *   - Left control list: every parameter with an icon and live readout,
- *     selected by the player's spring-gliding blue accent bar (`springs.snappy`).
- *     Click or drag any row horizontally, or step with ↑ ↓ ← → to sculpt live.
- *   - Right 3D stage: real CSS preserve-3d gridded chamber (draggable yellow
- *     optical focus back wall + wall-following text), seamless 3-Wall Wrap,
- *     and morphable wireframe Orb / Eclipse (Outside & Inside, matrix3d glyphs).
- *   - Bottom footer: tactile physical keycaps (`↑`, `↓`, `←`, `→`, `space`)
- *     beside a glowing red status light and live tabular readout.
+ * Regions of one Slab glass ground parted by 1px hairlines:
+ *   - Top path bar: breadcrumb + live copy input
+ *   - Left flush 3D stage:
+ *       1. Box    — real CSS preserve-3d gridded chamber + Leica focus brackets
+ *       2. 3-Wall — continuous 90° miter belt (Left → Back → Right)
+ *       3. Orb    — morphable wireframe ellipsoid (Outside & Inside)
+ *       4. Helix  — 3D spiral corkscrew tunnel with tapering vortex coils
+ *       5. Drum   — curved architectural rotunda / spinning column (Out & In)
+ *       6. Wave   — undulating 3D sinusoidal perspective terrain (Floor/Wall/Ribbon)
+ *   - Right control rail: spring-gliding blue accent bar (`springs.snappy`)
+ *   - Bottom footer: tactile physical keycaps (`↑ ↓ ← → space`) + red readout
  * ─────────────────────────────────────────────────────────────────────────── */
 
-export type SpaceMode = "box" | "wrap" | "orb";
+export type SpaceMode = "box" | "wrap" | "orb" | "helix" | "drum" | "wave";
 export type WallFace = "right" | "floor" | "left" | "ceiling" | "tunnel";
 export type OrbView = "outside" | "inside";
+export type WaveOrient = "floor" | "wall" | "ribbon";
 export type StudioTheme = "slab" | "dark" | "blueprint";
 
 export interface PlaygroundState {
@@ -43,37 +44,46 @@ export interface PlaygroundState {
   space: SpaceMode;
   wall: WallFace;
   orbView: OrbView;
+  waveOrient: WaveOrient;
   theme: StudioTheme;
   /** Focus vanishing anchor / perspective-origin (0.14..0.86) */
   focusX: number;
   focusY: number;
-  /** Room depth multiplier (0.45..2.8) */
+  /** Room / tunnel depth multiplier (0.45..2.8) */
   depth: number;
   /** Camera focal length multiplier — lower = wider dramatic lens (0.48..2.2) */
   lens: number;
-  /** Chamber pan / orb yaw (degrees) */
+  /** Chamber pan / 3D yaw (degrees) */
   pan: number;
-  /** Chamber tilt / orb pitch (degrees) */
+  /** Chamber tilt / 3D pitch (degrees) */
   tilt: number;
-  /** Ellipsoid horizontal morph (0.45..1.85) */
+  /** Ellipsoid / drum horizontal morph (0.45..1.85) */
   ellipseX: number;
   /** Ellipsoid vertical morph (0.35..1.45) */
   ellipseY: number;
+  /** Helix spiral turns (1.2..4.5) */
+  helixTurns: number;
+  /** Helix conical vortex taper (0..0.78) */
+  helixTaper: number;
+  /** Wave amplitude (0..1) */
+  waveAmp: number;
+  /** Wave ripples / frequency (1..4) */
+  waveFreq: number;
   /** Scroll speed (-2.2..3.0, 0 = freeze) */
   speed: number;
   /** Letter scale (0.55..1.65) */
   size: number;
   /** Letter spacing in em (-0.04..0.26) */
   track: number;
-  /** Parallel text rows / latitude bands (1..3) */
+  /** Parallel text rows / coils / tiers (1..3) */
   bands: number;
   /** Depth fog intensity (0..1) */
   fog: number;
   /** Guideline divisions (2..8) */
   gridDivs: number;
-  /** Show perspective wall / meridian guidelines */
+  /** Show perspective wall / wireframe guidelines */
   showGrid: boolean;
-  /** Highlight optical focus back wall / horizon ring */
+  /** Highlight optical focus plane / horizon reticle */
   showFocus: boolean;
   /** Playback state */
   playing: boolean;
@@ -84,6 +94,7 @@ export const INITIAL_STATE: PlaygroundState = {
   space: "box",
   wall: "right",
   orbView: "outside",
+  waveOrient: "floor",
   theme: "slab",
   focusX: 0.36,
   focusY: 0.49,
@@ -93,6 +104,10 @@ export const INITIAL_STATE: PlaygroundState = {
   tilt: 0,
   ellipseX: 1.38,
   ellipseY: 0.78,
+  helixTurns: 2.6,
+  helixTaper: 0.46,
+  waveAmp: 0.56,
+  waveFreq: 2.0,
   speed: 0.82,
   size: 1.0,
   track: 0.04,
@@ -179,15 +194,31 @@ const ORB_PRESETS = [
   { id: "disk", label: "Disk", ellipseX: 1.72, ellipseY: 0.42 },
 ] as const;
 
-const SPACES: readonly SpaceMode[] = ["box", "wrap", "orb"];
+const SPACES: readonly SpaceMode[] = ["box", "wrap", "orb", "helix", "drum", "wave"];
 const WALLS: readonly WallFace[] = ["right", "floor", "left", "ceiling", "tunnel"];
-const SPACE_LABELS: Record<SpaceMode, string> = { box: "Box", wrap: "3-Wall", orb: "Orb" };
+const WAVE_ORIENTS: readonly WaveOrient[] = ["floor", "wall", "ribbon"];
+
+const SPACE_LABELS: Record<SpaceMode, string> = {
+  box: "Box",
+  wrap: "3-Wall",
+  orb: "Orb",
+  helix: "Helix",
+  drum: "Drum",
+  wave: "Wave",
+};
+
 const WALL_LABELS: Record<WallFace, string> = {
   right: "Right",
   floor: "Floor",
   left: "Left",
   ceiling: "Ceiling",
   tunnel: "All 4",
+};
+
+const WAVE_LABELS: Record<WaveOrient, string> = {
+  floor: "Floor",
+  wall: "Wall",
+  ribbon: "Ribbon",
 };
 
 const WALL_FOCUS_DEFAULTS: Record<WallFace, [number, number]> = {
@@ -205,7 +236,7 @@ const detent = () => 0.97 + Math.random() * 0.06;
 const reducedMotion = () =>
   typeof window !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/* ── 3D Vector & Ellipsoid Helpers ──────────────────────────────────────── */
+/* ── 3D Vector & Parametric Surface Helpers ─────────────────────────────── */
 
 type Vec3 = [number, number, number];
 
@@ -272,6 +303,10 @@ function thetaForArcFraction(
   const s1 = table.cum[hi];
   const local = s1 > s0 ? (target - s0) / (s1 - s0) : 0;
   return ((lo + local) / table.steps) * Math.PI * 2;
+}
+
+function isParametricSpace(space: SpaceMode): boolean {
+  return space === "orb" || space === "helix" || space === "drum" || space === "wave";
 }
 
 /* ── Wall Drafting Grid SVG & Marquee Strip ─────────────────────────────── */
@@ -415,7 +450,7 @@ function WallMarquee({
   );
 }
 
-/* ── Shared 3D Stage: Gridded Perspective Chamber + Morphable Orb ───────── */
+/* ── Shared 3D Stage: Chamber + Parametric Orb / Helix / Drum / Wave ────── */
 
 interface PerspectiveStageProps {
   state: PlaygroundState;
@@ -454,14 +489,15 @@ export function PerspectiveStage({
   const measureHorizontalRef = useRef<HTMLSpanElement | null>(null);
   const measureVerticalRef = useRef<HTMLDivElement | null>(null);
 
-  const orbBackGridRef = useRef<SVGPathElement | null>(null);
-  const orbFrontGridRef = useRef<SVGPathElement | null>(null);
-  const orbFocusRingRef = useRef<SVGPathElement | null>(null);
-  const orbRimRef = useRef<SVGPathElement | null>(null);
-  const orbGlyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  // Shared parametric SVG wireframe + matrix3d glyph refs (Orb, Helix, Drum, Wave)
+  const wireBackRef = useRef<SVGPathElement | null>(null);
+  const wireFrontRef = useRef<SVGPathElement | null>(null);
+  const wireFocusRef = useRef<SVGPathElement | null>(null);
+  const wireRimRef = useRef<SVGPathElement | null>(null);
+  const glyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
   const phaseRef = useRef(0);
-  const orbSpinRef = useRef({ yaw: 0.25, pitch: -0.26, vyaw: 0, vpitch: 0 });
+  const spinRef = useRef({ yaw: 0.24, pitch: -0.24, vyaw: 0, vpitch: 0 });
   const pointerRef = useRef<{
     active: boolean;
     id: number;
@@ -475,9 +511,7 @@ export function PerspectiveStage({
     const update = () => {
       const w = el.clientWidth;
       const h = el.clientHeight;
-      if (w > 0 && h > 0) {
-        setBoxSize({ w, h });
-      }
+      if (w > 0 && h > 0) setBoxSize({ w, h });
     };
     update();
     const ro = new ResizeObserver(update);
@@ -501,37 +535,85 @@ export function PerspectiveStage({
   );
   const verticalFontSize = Math.round(roomW * 0.078 * state.size);
 
-  const orbSlots = useMemo(() => {
+  // Build glyph slots for parametric 3D spaces (Orb, Helix, Drum, Wave)
+  const glyphSlots = useMemo(() => {
     const basePhrase = `${cleanText} · `;
     let ring = basePhrase;
-    while (ring.length < 22) ring += basePhrase;
-    if (ring.length > 40) ring = ring.slice(0, 40);
+
+    if (state.space === "helix") {
+      while (ring.length < 34) ring += basePhrase;
+      if (ring.length > 52) ring = ring.slice(0, 52);
+    } else if (state.space === "wave") {
+      if (state.waveOrient === "floor") {
+        // One crisp phrase per surfing row
+        ring = cleanText.length > 26 ? cleanText.slice(0, 26) : cleanText;
+      } else {
+        // Wrapping wall / ribbon track needs clear breathing room between loops
+        const trimmed = cleanText.length > 24 ? cleanText.slice(0, 24) : cleanText;
+        ring = `${trimmed}  ·  `;
+      }
+    } else {
+      // Orb & Drum rings
+      while (ring.length < 22) ring += basePhrase;
+      if (ring.length > 40) ring = ring.slice(0, 40);
+    }
+
     const chars = Array.from(ring);
+    const bandCount =
+      state.space === "wave" && state.waveOrient === "floor"
+        ? Math.max(2, state.bands + 1)
+        : state.bands;
 
-    const bandLats =
-      state.bands === 1
-        ? [0]
-        : state.bands === 2
-          ? [-0.34, 0.34]
-          : [-0.52, 0, 0.52];
+    const list: {
+      key: string;
+      ch: string;
+      bandIdx: number;
+      bandCount: number;
+      charIdx: number;
+      ringLen: number;
+    }[] = [];
 
-    const list: { key: string; ch: string; bandIdx: number; lat: number; charIdx: number; ringLen: number }[] = [];
-    bandLats.forEach((lat, bandIdx) => {
-      chars.forEach((ch, charIdx) => {
+    for (let b = 0; b < bandCount; b++) {
+      chars.forEach((ch, ci) => {
         list.push({
-          key: `${bandIdx}-${charIdx}`,
+          key: `${state.space}-${b}-${ci}`,
           ch,
-          bandIdx,
-          lat,
-          charIdx,
+          bandIdx: b,
+          bandCount,
+          charIdx: ci,
           ringLen: chars.length,
         });
       });
-    });
+    }
     return list;
-  }, [cleanText, state.bands]);
+  }, [cleanText, state.bands, state.space, state.waveOrient]);
 
-  // Unified 60fps loop driving both Chamber marquee walls and Orb curving glyphs + wireframe SVG
+  // Compute CSS perspective FOV synced identically with our SVG projection math
+  const computeParametricFov = useCallback(
+    (w: number, h: number, st: PlaygroundState) => {
+      const unit = Math.min(w, h);
+      if (st.space === "orb") {
+        const isIn = st.orbView === "inside";
+        const baseR = unit * (isIn ? 0.56 : 0.34);
+        const Rz = baseR * Math.sqrt(st.ellipseX * 0.8 + 0.2);
+        return Math.max(Rz * (isIn ? 1.52 : 1.65), unit * st.lens);
+      }
+      if (st.space === "drum") {
+        const isIn = st.orbView === "inside";
+        const baseR = unit * (isIn ? 0.54 : 0.34);
+        const Rz = baseR * Math.sqrt(st.ellipseX * 0.7 + 0.3);
+        return Math.max(Rz * (isIn ? 1.48 : 1.68), unit * st.lens);
+      }
+      if (st.space === "helix") {
+        return Math.max(220, unit * st.lens * 1.05);
+      }
+      // Wave
+      return Math.max(210, unit * st.lens * 1.05);
+    },
+    [],
+  );
+
+  // Unified 60fps loop driving Chamber marquees AND all 4 parametric 3D spaces
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
@@ -551,6 +633,7 @@ export function PerspectiveStage({
         phaseRef.current += dt * st.speed;
       }
 
+      /* ── A. BOX & 3-WALL WRAP ── */
       if (st.space === "box" || st.space === "wrap") {
         const cycleW = Math.max(80, measureHorizontalRef.current?.offsetWidth ?? 320);
         const pxPhase = phaseRef.current * 140;
@@ -585,8 +668,9 @@ export function PerspectiveStage({
         }
       }
 
-      if (st.space === "orb") {
-        const spin = orbSpinRef.current;
+      /* ── B. PARAMETRIC 3D SPACES (ORB, HELIX, DRUM, WAVE) ── */
+      if (isParametricSpace(st.space)) {
+        const spin = spinRef.current;
         if (!pointerRef.current.active) {
           spin.yaw += spin.vyaw * dt;
           spin.pitch = clamp(spin.pitch + spin.vpitch * dt, -1.22, 1.22);
@@ -594,34 +678,42 @@ export function PerspectiveStage({
           spin.vpitch *= Math.exp(-3.8 * dt);
         }
 
-        const isInside = st.orbView === "inside";
-        const baseR = Math.min(w, h) * (isInside ? 0.56 : 0.34);
-        const Rx = baseR * st.ellipseX;
-        const Ry = baseR * st.ellipseY;
-        const Rz = baseR * Math.sqrt(st.ellipseX * 0.8 + 0.2);
-
-        const fov = Math.max(Rz * (isInside ? 1.52 : 1.65), unit * st.lens);
-        const zCenter = isInside ? Rz * 0.14 : -baseR * (st.depth - 1.0) * 0.55;
+        const fov = computeParametricFov(w, h, st);
         const cxp = w * 0.5;
         const cyp = h * 0.5;
         const ox = w * st.focusX;
         const oy = h * st.focusY;
 
-        const rotX = spin.pitch + (st.tilt * Math.PI) / 180;
-        const rotY = spin.yaw + (st.pan * Math.PI) / 180;
-        const rotZ = -0.09;
-        const Rmat = makeRotMatrix(rotX, rotY, rotZ);
-
-        const project = (p: Vec3) => {
-          const pz = p[2] + zCenter;
+        const project = (p: Vec3, zOffset: number) => {
+          const pz = p[2] + zOffset;
           const denom = Math.max(36, fov - pz);
           const s = fov / denom;
           return {
             x: ox + (cxp + p[0] - ox) * s,
             y: oy + (cyp + p[1] - oy) * s,
             z: pz,
-            s,
           };
+        };
+
+        const placeGlyph = (
+          span: HTMLSpanElement,
+          T: Vec3,
+          B: Vec3,
+          N: Vec3,
+          p: Vec3,
+          pz: number,
+          op: number,
+          scale = 0.5,
+        ) => {
+          const m = [
+            T[0] * scale, T[1] * scale, T[2] * scale, 0,
+            B[0] * scale, B[1] * scale, B[2] * scale, 0,
+            N[0],         N[1],         N[2],         0,
+            p[0],         p[1],         pz,           1,
+          ];
+          span.style.transform = `translate(-50%, -50%) matrix3d(${m.map((v) => v.toFixed(4)).join(",")})`;
+          span.style.opacity = clamp(op, 0, 1).toFixed(3);
+          span.style.zIndex = String(Math.round(500 + pz));
         };
 
         let backD = "";
@@ -629,182 +721,497 @@ export function PerspectiveStage({
         let focusD = "";
         let rimD = "";
 
-        if (st.showGrid) {
-          const latCount = Math.max(3, st.gridDivs + 1);
-          const lonCount = Math.max(4, st.gridDivs * 2);
-          const STEPS = 52;
+        /* ── 1. ORB (Morphable Ellipsoid, Outside & Inside) ── */
+        if (st.space === "orb") {
+          const isInside = st.orbView === "inside";
+          const baseR = Math.min(w, h) * (isInside ? 0.56 : 0.34);
+          const Rx = baseR * st.ellipseX;
+          const Ry = baseR * st.ellipseY;
+          const Rz = baseR * Math.sqrt(st.ellipseX * 0.8 + 0.2);
+          const zCenter = isInside ? Rz * 0.14 : -baseR * (st.depth - 1.0) * 0.55;
+          const Rmat = makeRotMatrix(
+            spin.pitch + (st.tilt * Math.PI) / 180,
+            spin.yaw + (st.pan * Math.PI) / 180,
+            -0.09,
+          );
 
-          for (let li = 1; li < latCount; li++) {
-            const lat = (li / latCount - 0.5) * Math.PI * 0.88;
-            const cLat = Math.cos(lat);
-            const sLat = Math.sin(lat);
-            const isEquator = Math.abs(lat) < 0.08;
-            for (let i = 0; i < STEPS; i++) {
-              const t0 = (i / STEPS) * Math.PI * 2;
-              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
-              const a = mulMat3(Rmat, [Rx * Math.sin(t0) * cLat, Ry * sLat, Rz * Math.cos(t0) * cLat]);
-              const b = mulMat3(Rmat, [Rx * Math.sin(t1) * cLat, Ry * sLat, Rz * Math.cos(t1) * cLat]);
-              const midZ = (a[2] + b[2]) * 0.5;
-              const pa = project(a);
-              const pb = project(b);
-              if (pa.z > fov - 55 || pb.z > fov - 55) continue;
-              const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
-              if (isEquator && st.showFocus && !isInside) {
-                focusD += seg;
-              } else if (midZ >= 0) {
-                frontD += seg;
-              } else {
-                backD += seg;
+          if (st.showGrid) {
+            const latCount = Math.max(3, st.gridDivs + 1);
+            const lonCount = Math.max(4, st.gridDivs * 2);
+            const STEPS = 50;
+
+            for (let li = 1; li < latCount; li++) {
+              const lat = (li / latCount - 0.5) * Math.PI * 0.88;
+              const cLat = Math.cos(lat), sLat = Math.sin(lat);
+              const isEq = Math.abs(lat) < 0.08;
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const a = mulMat3(Rmat, [Rx * Math.sin(t0) * cLat, Ry * sLat, Rz * Math.cos(t0) * cLat]);
+                const b = mulMat3(Rmat, [Rx * Math.sin(t1) * cLat, Ry * sLat, Rz * Math.cos(t1) * cLat]);
+                const pa = project(a, zCenter), pb = project(b, zCenter);
+                if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (isEq && st.showFocus && !isInside) focusD += seg;
+                else if ((a[2] + b[2]) * 0.5 >= 0) frontD += seg;
+                else backD += seg;
+              }
+            }
+            for (let mi = 0; mi < lonCount; mi++) {
+              const lon = (mi / lonCount) * Math.PI, cLon = Math.cos(lon), sLon = Math.sin(lon);
+              for (let i = 0; i < STEPS; i++) {
+                const ph0 = (i / STEPS) * Math.PI * 2, ph1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const a = mulMat3(Rmat, [Rx * Math.sin(ph0) * cLon, Ry * Math.cos(ph0), Rz * Math.sin(ph0) * sLon]);
+                const b = mulMat3(Rmat, [Rx * Math.sin(ph1) * cLon, Ry * Math.cos(ph1), Rz * Math.sin(ph1) * sLon]);
+                const pa = project(a, zCenter), pb = project(b, zCenter);
+                if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if ((a[2] + b[2]) * 0.5 >= 0) frontD += seg;
+                else backD += seg;
               }
             }
           }
 
-          for (let mi = 0; mi < lonCount; mi++) {
-            const lon = (mi / lonCount) * Math.PI;
-            const cLon = Math.cos(lon);
-            const sLon = Math.sin(lon);
-            for (let i = 0; i < STEPS; i++) {
-              const ph0 = (i / STEPS) * Math.PI * 2;
-              const ph1 = ((i + 1) / STEPS) * Math.PI * 2;
-              const a = mulMat3(Rmat, [Rx * Math.sin(ph0) * cLon, Ry * Math.cos(ph0), Rz * Math.sin(ph0) * sLon]);
-              const b = mulMat3(Rmat, [Rx * Math.sin(ph1) * cLon, Ry * Math.cos(ph1), Rz * Math.sin(ph1) * sLon]);
-              const midZ = (a[2] + b[2]) * 0.5;
-              const pa = project(a);
-              const pb = project(b);
+          if (st.showFocus) {
+            const STEPS = 54;
+            if (isInside) {
+              const ringZ = -Rz * 0.72, rScale = Math.sqrt(Math.max(0.05, 1 - 0.72 * 0.72));
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const pa = project(mulMat3(Rmat, [Rx * rScale * Math.cos(t0), Ry * rScale * Math.sin(t0), ringZ]), zCenter);
+                const pb = project(mulMat3(Rmat, [Rx * rScale * Math.cos(t1), Ry * rScale * Math.sin(t1), ringZ]), zCenter);
+                focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+              }
+            } else if (st.theme === "blueprint") {
+              const coreR = Math.min(Rx, Ry) * 0.34;
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const pa = project([coreR * Math.cos(t0), coreR * Math.sin(t0), -Rz * 0.15], zCenter);
+                const pb = project([coreR * Math.cos(t1), coreR * Math.sin(t1), -Rz * 0.15], zCenter);
+                rimD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+              }
+            }
+          }
+
+          const arcTables = new Map<number, ReturnType<typeof buildEllipseArcTable>>();
+          const bandLats = st.bands === 1 ? [0] : st.bands === 2 ? [-0.34, 0.34] : [-0.52, 0, 0.52];
+          const angularScale = clamp(1 + st.track * 1.4, 0.72, 1.0);
+          const surfaceLift = isInside ? 0.985 : 1.018;
+
+          for (let idx = 0; idx < glyphRefs.current.length; idx++) {
+            const span = glyphRefs.current[idx];
+            if (!span) continue;
+            const slot = glyphSlots[idx];
+            if (!slot || slot.ch === " ") {
+              span.style.opacity = "0";
+              continue;
+            }
+            const lat = bandLats[slot.bandIdx] ?? 0;
+            const cLat = Math.cos(lat), sLat = Math.sin(lat);
+            let tab = arcTables.get(lat);
+            if (!tab) {
+              tab = buildEllipseArcTable(Rx * cLat, Rz * cLat, 128);
+              arcTables.set(lat, tab);
+            }
+            const bandMul = slot.bandIdx % 2 === 1 ? -0.72 : 1;
+            const baseFrac = (slot.charIdx / slot.ringLen) * angularScale + phaseRef.current * 0.11 * bandMul + slot.bandIdx * 0.21;
+            const th = thetaForArcFraction(tab, isInside ? 0.5 - baseFrac : baseFrac);
+            const sTh = Math.sin(th), cTh = Math.cos(th);
+
+            const p0: Vec3 = [Rx * surfaceLift * sTh * cLat, Ry * surfaceLift * sLat, Rz * surfaceLift * cTh * cLat];
+            let T0 = normalize3([Rx * cTh * cLat, 0, -Rz * sTh * cLat]);
+            let N0 = normalize3(cross3(T0, [-Rx * sTh * sLat, Ry * cLat, -Rz * cTh * sLat]));
+            const B0 = normalize3(cross3(N0, T0));
+            if (isInside) {
+              T0 = [-T0[0], -T0[1], -T0[2]];
+              N0 = [-N0[0], -N0[1], -N0[2]];
+            }
+
+            const p = mulMat3(Rmat, p0), T = mulMat3(Rmat, T0), B = mulMat3(Rmat, B0), N = mulMat3(Rmat, N0);
+            const pz = p[2] + zCenter;
+            if (pz > fov - 65) { span.style.opacity = "0"; continue; }
+
+            const frontness = clamp((p[2] + Rz) / (2 * Rz), 0, 1);
+            let op = 1;
+            if (isInside) {
+              op = N[2] <= -0.08 ? 0 : clamp((N[2] + 0.08) / 0.32, 0, 1) * (1 - st.fog * (1 - frontness) * 0.72);
+            } else {
+              const floor = Math.max(0.04, 0.16 * (1 - st.fog * 0.75));
+              op = floor + Math.pow(frontness, 2.2) * (1 - floor);
+            }
+            placeGlyph(span, T, B, N, p, pz, op);
+          }
+        }
+
+        /* ── 2. HELIX (3D Spiral Corkscrew Vortex Tunnel) ── */
+        if (st.space === "helix") {
+          const baseR = Math.min(w, h) * 0.44;
+          const tunnelDepth = Math.min(w, h) * (1.2 + st.depth * 1.25);
+          const nearZ = Math.min(fov * 0.24, baseR * 0.32);
+          const taper = st.helixTaper;
+          const turns = st.helixTurns;
+          const aspectX = clamp(st.ellipseX * 0.85, 0.55, 1.45);
+          const aspectY = clamp(st.ellipseY * 1.15, 0.55, 1.35);
+          const Rmat = makeRotMatrix((st.tilt * Math.PI) / 180, (st.pan * Math.PI) / 180, 0);
+
+          const helixPoint = (u: number, th: number): Vec3 => {
+            const rad = baseR * (1 - taper * (1 - u));
+            const z = -tunnelDepth * (1 - u) + nearZ;
+            return [rad * aspectX * Math.sin(th), rad * aspectY * Math.cos(th), z];
+          };
+
+          if (st.showGrid) {
+            const ringCount = Math.max(4, st.gridDivs + 2);
+            const railCount = Math.max(6, st.gridDivs * 2);
+            const STEPS = 44;
+
+            // Concentric receding vortex rings
+            for (let ri = 0; ri <= ringCount; ri++) {
+              const u = ri / ringCount;
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const pa = project(mulMat3(Rmat, helixPoint(u, t0)), 0);
+                const pb = project(mulMat3(Rmat, helixPoint(u, t1)), 0);
+                if (pa.z > fov - 45 || pb.z > fov - 45) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (ri === 0 && st.showFocus) focusD += seg;
+                else if (u < 0.4) backD += seg;
+                else frontD += seg;
+              }
+            }
+
+            // Straight perspective ribs + gently twisting spiral guide rails
+            for (let mi = 0; mi < railCount; mi++) {
+              const baseTh = (mi / railCount) * Math.PI * 2;
+              const twist = mi % 2 === 0 ? 0 : turns * Math.PI * 2 * 0.35;
+              const RSTEPS = 20;
+              for (let s = 0; s < RSTEPS; s++) {
+                const u0 = s / RSTEPS, u1 = (s + 1) / RSTEPS;
+                const pa = project(mulMat3(Rmat, helixPoint(u0, baseTh + u0 * twist)), 0);
+                const pb = project(mulMat3(Rmat, helixPoint(u1, baseTh + u1 * twist)), 0);
+                if (pa.z > fov - 45 || pb.z > fov - 45) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (mi % 2 === 0) backD += seg;
+                else frontD += seg;
+              }
+            }
+          }
+
+          // Deep Leica optical focus ring + centre crosshair at u = 0
+          if (st.showFocus) {
+            const c = project(mulMat3(Rmat, [0, 0, -tunnelDepth + nearZ]), 0);
+            focusD += `M${(c.x - 6).toFixed(1)},${c.y.toFixed(1)}L${(c.x + 6).toFixed(1)},${c.y.toFixed(1)}`;
+            focusD += `M${c.x.toFixed(1)},${(c.y - 6).toFixed(1)}L${c.x.toFixed(1)},${(c.y + 6).toFixed(1)}`;
+            if (!st.showGrid) {
+              const STEPS = 44;
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const pa = project(mulMat3(Rmat, helixPoint(0, t0)), 0);
+                const pb = project(mulMat3(Rmat, helixPoint(0, t1)), 0);
+                focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+              }
+            }
+          }
+
+          // Place letters spiraling continuously along 1–3 intertwined helices
+          for (let idx = 0; idx < glyphRefs.current.length; idx++) {
+            const span = glyphRefs.current[idx];
+            if (!span) continue;
+            const slot = glyphSlots[idx];
+            if (!slot || slot.ch === " ") {
+              span.style.opacity = "0";
+              continue;
+            }
+            const u = mod(slot.charIdx / slot.ringLen + phaseRef.current * 0.14, 1);
+            const bandOffset = (slot.bandIdx / slot.bandCount) * Math.PI * 2;
+            const th = u * turns * Math.PI * 2 + bandOffset + phaseRef.current * 0.35;
+
+            const p0 = helixPoint(u, th);
+            const eps = 0.004;
+            const p1 = helixPoint(u + eps, th + eps * turns * Math.PI * 2);
+            const T0 = normalize3([p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]]);
+            // Face inward toward the tunnel axis & slightly toward the camera
+            const Nraw = normalize3([-Math.sin(th) / aspectX, -Math.cos(th) / aspectY, 0.38 + taper * 0.45]);
+            const B0 = normalize3(cross3(Nraw, T0));
+            const N0 = normalize3(cross3(T0, B0));
+
+            const p = mulMat3(Rmat, p0), T = mulMat3(Rmat, T0), B = mulMat3(Rmat, B0), N = mulMat3(Rmat, N0);
+            const pz = p[2];
+            if (pz > fov - 65) { span.style.opacity = "0"; continue; }
+
+            // Smooth entry from deep vanishing point & exit past lens rim
+            const edgeIn = clamp(u / 0.12, 0, 1);
+            const edgeOut = clamp((1 - u) / 0.1, 0, 1);
+            const depthFog = 1 - st.fog * Math.pow(1 - u, 1.35) * 0.82;
+            placeGlyph(span, T, B, N, p, pz, edgeIn * edgeOut * depthFog, 0.5);
+          }
+        }
+
+        /* ── 3. DRUM (Curved Architectural Rotunda / Column, Outside & Inside) ── */
+        if (st.space === "drum") {
+          const isInside = st.orbView === "inside";
+          const baseR = Math.min(w, h) * (isInside ? 0.54 : 0.34);
+          const Rx = baseR * st.ellipseX;
+          const Rz = baseR * Math.sqrt(st.ellipseX * 0.7 + 0.3);
+          const drumH = Math.min(w, h) * (isInside ? 0.86 : 0.56);
+          const zCenter = isInside ? Rz * 0.16 : -baseR * (st.depth - 1.0) * 0.55;
+          const Rmat = makeRotMatrix(
+            spin.pitch * 0.65 + (st.tilt * Math.PI) / 180,
+            spin.yaw + (st.pan * Math.PI) / 180,
+            0,
+          );
+
+          if (st.showGrid) {
+            const ringCount = Math.max(3, st.gridDivs);
+            const colCount = Math.max(8, st.gridDivs * 3);
+            const STEPS = 52;
+
+            // Horizontal architectural drum rings
+            for (let ri = 0; ri <= ringCount; ri++) {
+              const y = ((ri / ringCount) - 0.5) * drumH;
+              const isMid = Math.abs(y) < drumH * 0.08;
+              for (let i = 0; i < STEPS; i++) {
+                const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+                const a = mulMat3(Rmat, [Rx * Math.sin(t0), y, Rz * Math.cos(t0)]);
+                const b = mulMat3(Rmat, [Rx * Math.sin(t1), y, Rz * Math.cos(t1)]);
+                const pa = project(a, zCenter), pb = project(b, zCenter);
+                if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+                const midZ = (a[2] + b[2]) * 0.5;
+                if (isInside && midZ > Rz * 0.12) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (isMid && st.showFocus) focusD += seg;
+                else if (midZ >= 0) frontD += seg;
+                else backD += seg;
+              }
+            }
+
+            // Vertical meridian columns
+            for (let ci = 0; ci < colCount; ci++) {
+              const th = (ci / colCount) * Math.PI * 2;
+              const a = mulMat3(Rmat, [Rx * Math.sin(th), -drumH * 0.5, Rz * Math.cos(th)]);
+              const b = mulMat3(Rmat, [Rx * Math.sin(th), drumH * 0.5, Rz * Math.cos(th)]);
+              const pa = project(a, zCenter), pb = project(b, zCenter);
               if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+              const midZ = (a[2] + b[2]) * 0.5;
+              if (isInside && midZ > Rz * 0.12) continue;
               const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
               if (midZ >= 0) frontD += seg;
               else backD += seg;
             }
-          }
-        }
-
-        if (st.showFocus) {
-          const STEPS = 56;
-          if (isInside) {
-            const ringZ = -Rz * 0.72;
-            const rScale = Math.sqrt(Math.max(0.05, 1 - 0.72 * 0.72));
+          } else if (st.showFocus) {
+            const STEPS = 52;
             for (let i = 0; i < STEPS; i++) {
-              const t0 = (i / STEPS) * Math.PI * 2;
-              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
-              const a = mulMat3(Rmat, [Rx * rScale * Math.cos(t0), Ry * rScale * Math.sin(t0), ringZ]);
-              const b = mulMat3(Rmat, [Rx * rScale * Math.cos(t1), Ry * rScale * Math.sin(t1), ringZ]);
-              const pa = project(a);
-              const pb = project(b);
+              const t0 = (i / STEPS) * Math.PI * 2, t1 = ((i + 1) / STEPS) * Math.PI * 2;
+              const a = mulMat3(Rmat, [Rx * Math.sin(t0), 0, Rz * Math.cos(t0)]);
+              const b = mulMat3(Rmat, [Rx * Math.sin(t1), 0, Rz * Math.cos(t1)]);
+              const pa = project(a, zCenter), pb = project(b, zCenter);
+              if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+              if (isInside && (a[2] + b[2]) * 0.5 > Rz * 0.12) continue;
               focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
             }
-          } else if (st.theme === "blueprint") {
-            const coreR = Math.min(Rx, Ry) * 0.34;
-            for (let i = 0; i < STEPS; i++) {
-              const t0 = (i / STEPS) * Math.PI * 2;
-              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
-              const pa = project([coreR * Math.cos(t0), coreR * Math.sin(t0), -Rz * 0.15]);
-              const pb = project([coreR * Math.cos(t1), coreR * Math.sin(t1), -Rz * 0.15]);
-              rimD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+          }
+
+          const arcTab = buildEllipseArcTable(Rx, Rz, 128);
+          const tierYs =
+            st.bands === 1
+              ? [0]
+              : st.bands === 2
+                ? [-drumH * 0.22, drumH * 0.22]
+                : [-drumH * 0.31, 0, drumH * 0.31];
+          const angularScale = clamp(1 + st.track * 1.4, 0.72, 1.0);
+          const lift = isInside ? 0.985 : 1.015;
+
+          for (let idx = 0; idx < glyphRefs.current.length; idx++) {
+            const span = glyphRefs.current[idx];
+            if (!span) continue;
+            const slot = glyphSlots[idx];
+            if (!slot || slot.ch === " ") { span.style.opacity = "0"; continue; }
+
+            const y = tierYs[slot.bandIdx] ?? 0;
+            const bandMul = slot.bandIdx % 2 === 1 ? -0.75 : 1;
+            const baseFrac = (slot.charIdx / slot.ringLen) * angularScale + phaseRef.current * 0.11 * bandMul + slot.bandIdx * 0.19;
+            const th = thetaForArcFraction(arcTab, isInside ? 0.5 - baseFrac : baseFrac);
+            const sTh = Math.sin(th), cTh = Math.cos(th);
+
+            const p0: Vec3 = [Rx * lift * sTh, y, Rz * lift * cTh];
+            let T0 = normalize3([Rx * cTh, 0, -Rz * sTh]);
+            const B0: Vec3 = [0, 1, 0];
+            let N0 = normalize3(cross3(T0, B0));
+            if (isInside) {
+              T0 = [-T0[0], -T0[1], -T0[2]];
+              N0 = [-N0[0], -N0[1], -N0[2]];
             }
-          }
-        }
 
-        if (orbBackGridRef.current) orbBackGridRef.current.setAttribute("d", backD);
-        if (orbFrontGridRef.current) orbFrontGridRef.current.setAttribute("d", frontD);
-        if (orbFocusRingRef.current) orbFocusRingRef.current.setAttribute("d", focusD);
-        if (orbRimRef.current) orbRimRef.current.setAttribute("d", rimD);
+            const p = mulMat3(Rmat, p0), T = mulMat3(Rmat, T0), B = mulMat3(Rmat, B0), N = mulMat3(Rmat, N0);
+            const pz = p[2] + zCenter;
+            if (pz > fov - 65) { span.style.opacity = "0"; continue; }
 
-        const arcTables = new Map<number, ReturnType<typeof buildEllipseArcTable>>();
-        const getArcTable = (lat: number) => {
-          let t = arcTables.get(lat);
-          if (!t) {
-            const c = Math.cos(lat);
-            t = buildEllipseArcTable(Rx * c, Rz * c, 128);
-            arcTables.set(lat, t);
-          }
-          return t;
-        };
-
-        const angularScale = clamp(1 + st.track * 1.4, 0.72, 1.0);
-        const surfaceLift = isInside ? 0.985 : 1.018;
-
-        for (let idx = 0; idx < orbGlyphRefs.current.length; idx++) {
-          const span = orbGlyphRefs.current[idx];
-          if (!span) continue;
-          const slot = orbSlots[idx];
-          if (!slot || slot.ch === " ") {
-            span.style.opacity = "0";
-            continue;
-          }
-
-          const lat = slot.lat;
-          const cLat = Math.cos(lat);
-          const sLat = Math.sin(lat);
-          const table = getArcTable(lat);
-
-          const bandSpeedMul = slot.bandIdx % 2 === 1 ? -0.72 : 1;
-          const baseFrac =
-            (slot.charIdx / slot.ringLen) * angularScale +
-            phaseRef.current * 0.11 * bandSpeedMul +
-            slot.bandIdx * 0.21;
-          const th = thetaForArcFraction(table, isInside ? 0.5 - baseFrac : baseFrac);
-
-          const sTh = Math.sin(th);
-          const cTh = Math.cos(th);
-
-          const p0: Vec3 = [
-            Rx * surfaceLift * sTh * cLat,
-            Ry * surfaceLift * sLat,
-            Rz * surfaceLift * cTh * cLat,
-          ];
-
-          const dTheta: Vec3 = [Rx * cTh * cLat, 0, -Rz * sTh * cLat];
-          const dPhi: Vec3 = [-Rx * sTh * sLat, Ry * cLat, -Rz * cTh * sLat];
-
-          let T0 = normalize3(dTheta);
-          let N0 = normalize3(cross3(T0, dPhi));
-          const B0 = normalize3(cross3(N0, T0));
-
-          if (isInside) {
-            T0 = [-T0[0], -T0[1], -T0[2]];
-            N0 = [-N0[0], -N0[1], -N0[2]];
-          }
-
-          const p = mulMat3(Rmat, p0);
-          const T = mulMat3(Rmat, T0);
-          const B = mulMat3(Rmat, B0);
-          const N = mulMat3(Rmat, N0);
-          const pz = p[2] + zCenter;
-
-          if (pz > fov - 65) {
-            span.style.opacity = "0";
-            continue;
-          }
-
-          const frontness = clamp((p[2] + Rz) / (2 * Rz), 0, 1);
-          let op = 1;
-          if (isInside) {
-            const facing = N[2];
-            if (facing <= -0.08) {
-              op = 0;
+            const frontness = clamp((p[2] + Rz) / (2 * Rz), 0, 1);
+            let op = 1;
+            if (isInside) {
+              op = N[2] <= -0.05 ? 0 : clamp((N[2] + 0.05) / 0.3, 0, 1) * (1 - st.fog * (1 - frontness) * 0.68);
             } else {
-              const edgeFade = clamp((facing + 0.08) / 0.32, 0, 1);
-              const depthFade = 1 - st.fog * (1 - frontness) * 0.72;
-              op = edgeFade * depthFade;
+              const floor = Math.max(0.04, 0.15 * (1 - st.fog * 0.78));
+              op = floor + Math.pow(frontness, 2.2) * (1 - floor);
             }
-          } else {
-            const backFloor = Math.max(0.04, 0.16 * (1 - st.fog * 0.75));
-            op = backFloor + Math.pow(frontness, 2.2) * (1 - backFloor);
+            placeGlyph(span, T, B, N, p, pz, op);
+          }
+        }
+
+        /* ── 4. WAVE (Undulating 3D Sinusoidal Perspective Terrain) ── */
+        if (st.space === "wave") {
+          const orient = st.waveOrient;
+          const waveW = w * (orient === "ribbon" ? 1.02 : 0.96);
+          const waveD = Math.min(w, h) * (0.95 + st.depth * 1.15);
+          const ampPx = Math.min(w, h) * 0.14 * st.waveAmp;
+          const freq = st.waveFreq * Math.PI * 2;
+          const waveTime = phaseRef.current * 2.1;
+          const Rmat = makeRotMatrix((st.tilt * Math.PI) / 180, (st.pan * Math.PI) / 180, 0);
+
+          // Surface evaluator p(s, u): s ∈ [-0.5, 0.5] across span, u ∈ [0, 1] deep→front
+          const evalWave = (s: number, u: number): Vec3 => {
+            if (orient === "floor") {
+              const x = s * waveW;
+              const z = -waveD * (1 - u) + waveD * 0.14;
+              const y =
+                h * 0.22 +
+                ampPx * Math.sin(u * freq - waveTime + s * 1.8) +
+                ampPx * 0.28 * Math.cos(s * Math.PI * 2 - waveTime * 0.6);
+              return [x, y, z];
+            }
+            if (orient === "wall") {
+              const z = -waveD * (1 - u) + waveD * 0.12;
+              const y = s * h * 0.76;
+              const x =
+                w * 0.3 +
+                ampPx * 0.52 * Math.sin(u * freq - waveTime + s * 1.15);
+              return [x, y, z];
+            }
+            // Floating 3D Kinetic Ribbon — centered heroically in the viewport
+            const x = s * waveW + (0.5 - st.focusX) * w * 0.22;
+            const z =
+              -waveD * 0.12 +
+              ampPx * 1.45 * Math.sin((s + 0.5) * freq - waveTime) +
+              (u - 0.5) * 36;
+            const y =
+              (u - 0.5) * h * 0.44 +
+              ampPx * 0.62 * Math.cos((s + 0.5) * freq - waveTime);
+            return [x, y, z];
+          };
+
+          if (st.showGrid) {
+            const cols = Math.max(4, st.gridDivs + 2);
+            const depthSteps = 28;
+            // Longitudinal waving perspective rails
+            for (let ci = 0; ci <= cols; ci++) {
+              const s = ci / cols - 0.5;
+              for (let j = 0; j < depthSteps; j++) {
+                const u0 = j / depthSteps, u1 = (j + 1) / depthSteps;
+                const pa = project(mulMat3(Rmat, evalWave(s, u0)), 0);
+                const pb = project(mulMat3(Rmat, evalWave(s, u1)), 0);
+                if (pa.z > fov - 45 || pb.z > fov - 45) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (u0 < 0.35) backD += seg;
+                else frontD += seg;
+              }
+            }
+            // Crosswise undulating ribs
+            const ribCount = Math.max(4, st.gridDivs * 2);
+            const sSteps = 26;
+            for (let ri = 0; ri <= ribCount; ri++) {
+              const u = ri / ribCount;
+              for (let j = 0; j < sSteps; j++) {
+                const s0 = j / sSteps - 0.5, s1 = (j + 1) / sSteps - 0.5;
+                const pa = project(mulMat3(Rmat, evalWave(s0, u)), 0);
+                const pb = project(mulMat3(Rmat, evalWave(s1, u)), 0);
+                if (pa.z > fov - 45 || pb.z > fov - 45) continue;
+                const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+                if (ri === 0 && st.showFocus && orient !== "ribbon") focusD += seg;
+                else if (u < 0.35) backD += seg;
+                else frontD += seg;
+              }
+            }
           }
 
-          const glyphScale = 0.5;
-          const m = [
-            T[0] * glyphScale, T[1] * glyphScale, T[2] * glyphScale, 0,
-            B[0] * glyphScale, B[1] * glyphScale, B[2] * glyphScale, 0,
-            N[0],              N[1],              N[2],              0,
-            p[0],              p[1],              pz,                1,
-          ];
+          if (st.showFocus) {
+            const uFocus = orient === "ribbon" ? 0.5 : 0;
+            const sSteps = 24;
+            for (let j = 0; j < sSteps; j++) {
+              const s0 = j / sSteps - 0.5, s1 = (j + 1) / sSteps - 0.5;
+              const pa = project(mulMat3(Rmat, evalWave(s0, uFocus)), 0);
+              const pb = project(mulMat3(Rmat, evalWave(s1, uFocus)), 0);
+              focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+            }
+          }
 
-          span.style.transform = `translate(-50%, -50%) matrix3d(${m.map((v) => v.toFixed(4)).join(",")})`;
-          span.style.opacity = op.toFixed(3);
-          span.style.zIndex = String(Math.round(500 + pz));
+          // Place glyphs riding the exact 3D wave surface tangents
+          for (let idx = 0; idx < glyphRefs.current.length; idx++) {
+            const span = glyphRefs.current[idx];
+            if (!span) continue;
+            const slot = glyphSlots[idx];
+            if (!slot || slot.ch === " ") { span.style.opacity = "0"; continue; }
+
+            let s = 0, u = 0;
+            const eps = 0.008;
+            let p0: Vec3, T0: Vec3, B0: Vec3, N0: Vec3;
+            let depthMetric = 1;
+
+            if (orient === "floor") {
+              // Rows surf forward from deep horizon (u=0) to close front (u=1)
+              const spread = clamp(0.68 + st.track * 1.1, 0.45, 0.88);
+              s = ((slot.charIdx + 0.5) / slot.ringLen - 0.5) * spread;
+              u = mod(slot.bandIdx / slot.bandCount + phaseRef.current * 0.16, 1);
+              p0 = evalWave(s, u);
+              const px = evalWave(s + eps, u);
+              const pu = evalWave(s, u + eps);
+              T0 = normalize3([px[0] - p0[0], px[1] - p0[1], px[2] - p0[2]]);
+              const B_raw = normalize3([pu[0] - p0[0], pu[1] - p0[1], pu[2] - p0[2]]);
+              N0 = normalize3(cross3(T0, B_raw));
+              B0 = normalize3(cross3(N0, T0));
+              depthMetric = u;
+            } else if (orient === "wall") {
+              // Streams along receding undulating right wall (deep u=0 → front u=1)
+              u = mod(slot.charIdx / slot.ringLen + phaseRef.current * 0.18, 1);
+              s = slot.bandCount === 1 ? 0 : (slot.bandIdx / (slot.bandCount - 1) - 0.5) * 0.56;
+              p0 = evalWave(s, u);
+              const pu = evalWave(s, u + eps);
+              const ps = evalWave(s + eps, u);
+              T0 = normalize3([pu[0] - p0[0], pu[1] - p0[1], pu[2] - p0[2]]);
+              const B_raw = normalize3([ps[0] - p0[0], ps[1] - p0[1], ps[2] - p0[2]]);
+              N0 = normalize3(cross3(T0, B_raw));
+              B0 = normalize3(cross3(N0, T0));
+              depthMetric = u;
+            } else {
+              // Floating 3D kinetic flag ribbon
+              const frac = mod(slot.charIdx / slot.ringLen + phaseRef.current * 0.14, 1);
+              s = frac - 0.5;
+              u = slot.bandCount === 1 ? 0.5 : 0.2 + (slot.bandIdx / (slot.bandCount - 1)) * 0.6;
+              p0 = evalWave(s, u);
+              const ps = evalWave(s + eps, u);
+              const pu = evalWave(s, u + eps);
+              T0 = normalize3([ps[0] - p0[0], ps[1] - p0[1], ps[2] - p0[2]]);
+              const B_raw = normalize3([pu[0] - p0[0], pu[1] - p0[1], pu[2] - p0[2]]);
+              N0 = normalize3(cross3(T0, B_raw));
+              B0 = normalize3(cross3(N0, T0));
+              depthMetric = clamp(0.55 + p0[2] / Math.max(80, ampPx * 3.5), 0.15, 1);
+            }
+
+            const p = mulMat3(Rmat, p0), T = mulMat3(Rmat, T0), B = mulMat3(Rmat, B0), N = mulMat3(Rmat, N0);
+            const pz = p[2];
+            if (pz > fov - 65) { span.style.opacity = "0"; continue; }
+
+            const edgeFade =
+              orient === "ribbon"
+                ? clamp((0.5 - Math.abs(s)) / 0.09, 0, 1)
+                : clamp(u / 0.1, 0, 1) * clamp((1 - u) / 0.08, 0, 1);
+            const fogFade = 1 - st.fog * Math.pow(1 - depthMetric, 1.3) * 0.78;
+            placeGlyph(span, T, B, N, p, pz, edgeFade * fogFade, 0.5);
+          }
         }
+
+        if (wireBackRef.current) wireBackRef.current.setAttribute("d", backD);
+        if (wireFrontRef.current) wireFrontRef.current.setAttribute("d", frontD);
+        if (wireFocusRef.current) wireFocusRef.current.setAttribute("d", focusD);
+        if (wireRimRef.current) wireRimRef.current.setAttribute("d", rimD);
       }
 
       raf = requestAnimationFrame(tick);
@@ -812,7 +1219,7 @@ export function PerspectiveStage({
 
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [fullscreen, orbSlots]);
+  }, [computeParametricFov, glyphSlots]);
 
   const handlePointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -825,7 +1232,8 @@ export function PerspectiveStage({
         lastY: e.clientY,
       };
       setDragging(true);
-      if (stateRef.current.space !== "orb") {
+      const sp = stateRef.current.space;
+      if (sp === "box" || sp === "wrap" || sp === "helix" || sp === "wave") {
         const rect = e.currentTarget.getBoundingClientRect();
         const fx = clamp((e.clientX - rect.left) / rect.width, 0.14, 0.86);
         const fy = clamp((e.clientY - rect.top) / rect.height, 0.14, 0.86);
@@ -844,8 +1252,9 @@ export function PerspectiveStage({
       p.lastX = e.clientX;
       p.lastY = e.clientY;
 
-      if (stateRef.current.space === "orb") {
-        const spin = orbSpinRef.current;
+      const sp = stateRef.current.space;
+      if (sp === "orb" || sp === "drum") {
+        const spin = spinRef.current;
         const mul = stateRef.current.orbView === "inside" ? -0.0065 : 0.0075;
         spin.yaw += dx * mul;
         spin.pitch = clamp(spin.pitch + dy * mul, -1.22, 1.22);
@@ -899,13 +1308,23 @@ export function PerspectiveStage({
     [],
   );
 
-  const orbBaseR = Math.min(boxSize.w, boxSize.h) * (state.orbView === "inside" ? 0.56 : 0.34);
-  const orbFov = Math.max(
-    orbBaseR * Math.sqrt(state.ellipseX * 0.8 + 0.2) * (state.orbView === "inside" ? 1.52 : 1.65),
-    baseUnit * state.lens,
-  );
-  const orbGlyphFontSize = Math.round(
-    orbBaseR * 0.27 * state.size * 2 * (state.bands === 3 ? 0.78 : state.bands === 2 ? 0.88 : 1),
+  const parametric = isParametricSpace(state.space);
+  const paramFov = parametric ? computeParametricFov(boxSize.w, boxSize.h, state) : lensPx;
+  const minDim = Math.min(boxSize.w, boxSize.h);
+  const paramGlyphFontSize = Math.round(
+    minDim *
+      (state.space === "helix"
+        ? 0.095
+        : state.space === "wave"
+          ? state.waveOrient === "floor"
+            ? 0.085
+            : 0.095
+          : state.orbView === "inside"
+            ? 0.145
+            : 0.092) *
+      state.size *
+      2 *
+      (state.bands === 3 ? 0.78 : state.bands === 2 ? 0.88 : 1),
   );
   const vertFogPct = Math.round(state.fog * 78);
 
@@ -924,7 +1343,7 @@ export function PerspectiveStage({
       )}
       style={{
         background: transparentBg ? "transparent" : theme.stageBg,
-        perspective: `${state.space === "orb" ? Math.round(orbFov) : lensPx}px`,
+        perspective: `${Math.round(paramFov)}px`,
         perspectiveOrigin: `${(state.focusX * 100).toFixed(2)}% ${(state.focusY * 100).toFixed(2)}%`,
       }}
     >
@@ -966,7 +1385,7 @@ export function PerspectiveStage({
             transform: `rotateX(${state.tilt.toFixed(1)}deg) rotateY(${state.pan.toFixed(1)}deg)`,
           }}
         >
-          {/* BACK WALL — OPTICAL FOCUS PLANE (Leica rangefinder brackets on Slab glass, yellow box in Blueprint) */}
+          {/* BACK WALL — OPTICAL FOCUS PLANE */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -976,11 +1395,12 @@ export function PerspectiveStage({
               marginTop: `${-roomH / 2}px`,
               transform: `translate3d(0, 0, ${-depthPx}px)`,
               backgroundColor: state.showFocus ? theme.focusFill : "transparent",
-              boxShadow: isBlueprint && state.showFocus
-                ? `inset 0 0 0 1.75px ${theme.focusStroke}, ${theme.focusGlow}`
-                : state.showGrid
-                  ? `inset 0 0 0 1px ${theme.frameStroke}`
-                  : "none",
+              boxShadow:
+                isBlueprint && state.showFocus
+                  ? `inset 0 0 0 1.75px ${theme.focusStroke}, ${theme.focusGlow}`
+                  : state.showGrid
+                    ? `inset 0 0 0 1px ${theme.frameStroke}`
+                    : "none",
             }}
           >
             <WallGridSvg
@@ -1001,7 +1421,6 @@ export function PerspectiveStage({
                 preserveAspectRatio="none"
                 className="pointer-events-none absolute inset-0 h-full w-full"
               >
-                {/* Four precision optical corner focus brackets (Leica / Braun ground-glass reticle) */}
                 {!isBlueprint && (
                   <g
                     fill="none"
@@ -1159,8 +1578,8 @@ export function PerspectiveStage({
                       width: `${roomW * 0.88}px`,
                       color: theme.textInk,
                       fontSize: `${verticalFontSize}px`,
-                      fontWeight: 600,
-                      letterSpacing: `${state.track}em`,
+                      fontWeight: 500,
+                      letterSpacing: `${(state.track - 0.02).toFixed(3)}em`,
                       lineHeight: 1.15,
                     }}
                   >
@@ -1220,8 +1639,8 @@ export function PerspectiveStage({
                       width: `${roomW * 0.88}px`,
                       color: theme.textInk,
                       fontSize: `${verticalFontSize}px`,
-                      fontWeight: 600,
-                      letterSpacing: `${state.track}em`,
+                      fontWeight: 500,
+                      letterSpacing: `${(state.track - 0.02).toFixed(3)}em`,
                       lineHeight: 1.15,
                     }}
                   >
@@ -1249,7 +1668,6 @@ export function PerspectiveStage({
             )}
           </div>
 
-          {/* OUTER FRONT FRAME OUTLINE (Blueprint sketch mode only; Slab/Dark opens flush from pane edges) */}
           {state.showGrid && isBlueprint && (
             <div
               className="pointer-events-none absolute left-1/2 top-1/2"
@@ -1266,8 +1684,8 @@ export function PerspectiveStage({
         </div>
       )}
 
-      {/* ── SPACE 3: MORPHABLE GRIDDED ELLIPSOID ORB (OUTSIDE & INSIDE) ── */}
-      {state.space === "orb" && (
+      {/* ── SPACES 3–6: UNIFIED PARAMETRIC 3D SURFACE ENGINE (ORB · HELIX · DRUM · WAVE) ── */}
+      {parametric && (
         <>
           <svg
             aria-hidden
@@ -1275,31 +1693,31 @@ export function PerspectiveStage({
             style={{ zIndex: 2 }}
           >
             <path
-              ref={orbBackGridRef}
+              ref={wireBackRef}
               fill="none"
               stroke={theme.gridBackStroke}
               strokeWidth={1}
               strokeDasharray="2 3.5"
             />
             <path
-              ref={orbRimRef}
+              ref={wireRimRef}
               fill={theme.focusFill}
               stroke={theme.focusStroke}
               strokeWidth={1.2}
               strokeDasharray="3.5 3"
             />
             <path
-              ref={orbFrontGridRef}
+              ref={wireFrontRef}
               fill="none"
               stroke={theme.gridStroke}
               strokeWidth={1}
             />
             <path
-              ref={orbFocusRingRef}
+              ref={wireFocusRef}
               fill="none"
               stroke={dragging && !isBlueprint ? "var(--accent)" : theme.focusStroke}
               strokeWidth={1.15}
-              opacity={isBlueprint ? 0.9 : 0.62}
+              opacity={isBlueprint ? 0.9 : 0.65}
             />
           </svg>
 
@@ -1307,19 +1725,23 @@ export function PerspectiveStage({
             className="pointer-events-none absolute left-1/2 top-1/2 h-0 w-0"
             style={{ transformStyle: "preserve-3d", zIndex: 4 }}
           >
-            {orbSlots.map((slot, i) => (
+            {glyphSlots.map((slot, i) => (
               <span
                 key={slot.key}
                 ref={(node) => {
-                  orbGlyphRefs.current[i] = node;
+                  glyphRefs.current[i] = node;
                 }}
                 className="absolute left-0 top-0 inline-block whitespace-pre will-change-transform"
                 style={{
                   color: theme.textInk,
-                  fontSize: `${orbGlyphFontSize}px`,
+                  fontSize: `${paramGlyphFontSize}px`,
                   fontWeight: 500,
                   lineHeight: 1,
-                  backfaceVisibility: state.orbView === "inside" ? "hidden" : "visible",
+                  backfaceVisibility:
+                    (state.space === "orb" || state.space === "drum") &&
+                    state.orbView === "inside"
+                      ? "hidden"
+                      : "visible",
                 }}
               >
                 {slot.ch}
@@ -1341,14 +1763,7 @@ export function PerspectiveStage({
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * FILE-BROWSER STYLE CONTROLS INSPECTOR
- *
- * Exact visual & tactile grammar of File Browser:
- *   - Top path bar with icon + breadcrumb + live text edit
- *   - Left scrollable control list with the spring-gliding blue accent bar
- *     (`--bar`, `springs.snappy`, `bg-accent`, `text-accent-ink`)
- *   - Hairline-parted right 3D Perspective Stage
- *   - Bottom tactile beveled keycaps (`↑`, `↓`, `←`, `→`, `space`) + red dot readout
+ * FILE-BROWSER STYLE CONTROLS INSPECTOR (Right Rail + Tactile Footer)
  * ─────────────────────────────────────────────────────────────────────────── */
 
 type ControlRowDef = {
@@ -1376,6 +1791,9 @@ const ICONS = {
   chamber: <Glyph d="M2.5 3.5h11v9h-11zM5.5 6h5v4h-5zM2.5 3.5 5.5 6M13.5 3.5 10.5 6M2.5 12.5 5.5 10M13.5 12.5 10.5 10" />,
   wall: <Glyph d="M3 3h10v10H3zM9 3v10" />,
   orb: <Glyph d="M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 1 0 0-11zM2.5 8h11M8 2.5c1.8 1.5 1.8 9.5 0 11M8 2.5c-1.8 1.5-1.8 9.5 0 11" />,
+  helix: <Glyph d="M8 8m-1.5 0a1.5 1.5 0 1 0 3 0a3 3 0 1 0-6 0a4.5 4.5 0 1 0 9 0a5.8 5.8 0 1 0-11.6 0" />,
+  drum: <Glyph d="M3.5 4.5c0-1.1 2-2 4.5-2s4.5.9 4.5 2v7c0 1.1-2 2-4.5 2s-4.5-.9-4.5-2zM3.5 4.5c0 1.1 2 2 4.5 2s4.5-.9 4.5-2" />,
+  wave: <Glyph d="M2 8.5c1.5-3 3.5-3 5 0s3.5 3 5 0c.7-1.4 1.3-2 2-2M2 11.5c1.5-2.2 3.5-2.2 5 0s3.5 2.2 5 0" />,
   morph: <Glyph d="M2 8c0-2.4 2.7-4 6-4s6 1.6 6 4-2.7 4-6 4-6-1.6-6-4zM5 8h6" />,
   depth: <Glyph d="M3 4v8M13 2.5v11M3 6.5l10-2.5M3 9.5l10 2.5" />,
   lens: <Glyph d="M8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 1 0 0-9zM8 6.5v3M6.5 8h3" />,
@@ -1388,6 +1806,15 @@ const ICONS = {
   tilt: <Glyph d="M8 2.5v11M5.5 5 8 2.5 10.5 5M5.5 11 8 13.5 10.5 11" />,
   fog: <Glyph d="M3 5h10M4.5 8h7M6 11h4" />,
   theme: <Glyph d="M8 2.5a5.5 5.5 0 1 0 0 11V2.5z" />,
+};
+
+const SPACE_ICONS: Record<SpaceMode, ReactNode> = {
+  box: ICONS.chamber,
+  wrap: ICONS.chamber,
+  orb: ICONS.orb,
+  helix: ICONS.helix,
+  drum: ICONS.drum,
+  wave: ICONS.wave,
 };
 
 const ROW_EM = 2.35;
@@ -1491,6 +1918,10 @@ function buildControlRows(
     if (next === "box") {
       const [fx, fy] = WALL_FOCUS_DEFAULTS[state.wall];
       patch({ space: next, focusX: fx, focusY: fy });
+    } else if (next === "wave") {
+      const fy = state.waveOrient === "floor" ? 0.36 : 0.5;
+      const fx = state.waveOrient === "wall" ? 0.36 : 0.5;
+      patch({ space: next, focusX: fx, focusY: fy, pan: 0, tilt: 0 });
     } else {
       patch({ space: next, focusX: 0.5, focusY: 0.5, pan: 0, tilt: 0 });
     }
@@ -1511,7 +1942,7 @@ function buildControlRows(
       id: "space",
       label: "Space",
       valueText: SPACE_LABELS[state.space],
-      icon: state.space === "orb" ? ICONS.orb : ICONS.chamber,
+      icon: SPACE_ICONS[state.space],
       step: (dir) => {
         const idx = SPACES.indexOf(state.space);
         selectSpace(SPACES[mod(idx + dir, SPACES.length)]);
@@ -1519,6 +1950,7 @@ function buildControlRows(
     },
   ];
 
+  // Contextual geometry controls per 3D space
   if (state.space === "box") {
     rows.push({
       id: "wall",
@@ -1555,6 +1987,87 @@ function buildControlRows(
           patch({
             ellipseX: Number(clamp(state.ellipseX + dx * 0.008, 0.45, 1.85).toFixed(2)),
           }),
+      },
+    );
+  } else if (state.space === "helix") {
+    rows.push(
+      {
+        id: "turns",
+        label: "Turns",
+        valueText: `${state.helixTurns.toFixed(1)}×`,
+        icon: ICONS.helix,
+        step: (dir) =>
+          patch({ helixTurns: Number(clamp(state.helixTurns + dir * 0.3, 1.2, 4.5).toFixed(1)) }),
+        scrub: (dx) =>
+          patch({ helixTurns: Number(clamp(state.helixTurns + dx * 0.015, 1.2, 4.5).toFixed(2)) }),
+      },
+      {
+        id: "taper",
+        label: "Taper",
+        valueText: `${Math.round(state.helixTaper * 100)}%`,
+        icon: ICONS.depth,
+        step: (dir) =>
+          patch({ helixTaper: Number(clamp(state.helixTaper + dir * 0.1, 0, 0.78).toFixed(2)) }),
+        scrub: (dx) =>
+          patch({ helixTaper: Number(clamp(state.helixTaper + dx * 0.005, 0, 0.78).toFixed(2)) }),
+      },
+    );
+  } else if (state.space === "drum") {
+    rows.push(
+      {
+        id: "view",
+        label: "View",
+        valueText: state.orbView === "inside" ? "Inside" : "Outside",
+        icon: ICONS.drum,
+        step: () => patch({ orbView: state.orbView === "outside" ? "inside" : "outside" }),
+      },
+      {
+        id: "curve",
+        label: "Stretch",
+        valueText: `${state.ellipseX.toFixed(2)}×`,
+        icon: ICONS.morph,
+        step: (dir) =>
+          patch({ ellipseX: Number(clamp(state.ellipseX + dir * 0.12, 0.55, 1.85).toFixed(2)) }),
+        scrub: (dx) =>
+          patch({ ellipseX: Number(clamp(state.ellipseX + dx * 0.008, 0.55, 1.85).toFixed(2)) }),
+      },
+    );
+  } else if (state.space === "wave") {
+    rows.push(
+      {
+        id: "orient",
+        label: "Surface",
+        valueText: WAVE_LABELS[state.waveOrient],
+        icon: ICONS.wave,
+        step: (dir) => {
+          const idx = WAVE_ORIENTS.indexOf(state.waveOrient);
+          const next = WAVE_ORIENTS[mod(idx + dir, WAVE_ORIENTS.length)];
+          patch({
+            waveOrient: next,
+            focusX: next === "wall" ? 0.36 : 0.5,
+            focusY: next === "floor" ? 0.36 : 0.5,
+          });
+        },
+      },
+      {
+        id: "amp",
+        label: "Wave",
+        valueText: `${Math.round(state.waveAmp * 100)}%`,
+        icon: ICONS.tilt,
+        step: (dir) =>
+          patch({ waveAmp: Number(clamp(state.waveAmp + dir * 0.12, 0, 1).toFixed(2)) }),
+        scrub: (dx) =>
+          patch({ waveAmp: Number(clamp(state.waveAmp + dx * 0.006, 0, 1).toFixed(2)) }),
+      },
+      {
+        id: "freq",
+        label: "Ripples",
+        valueText: `${state.waveFreq.toFixed(1)}×`,
+        icon: ICONS.bands,
+        step: (dir) =>
+          patch({ waveFreq: Number(clamp(state.waveFreq + dir * 0.5, 1, 4).toFixed(1)) }),
+        scrub: (dx) =>
+          patch({ waveFreq: Number(clamp(state.waveFreq + dx * 0.015, 1, 4).toFixed(1)) }),
       },
     );
   }
@@ -1749,7 +2262,6 @@ function PerspectiveBrowser({
   );
   const activeRow = rows[currentIdx] ?? rows[0];
 
-  // Smooth File-Browser spring driving the blue selection bar (`--bar`)
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -1896,12 +2408,17 @@ function PerspectiveBrowser({
       ? `Box · ${WALL_LABELS[state.wall]}`
       : state.space === "wrap"
         ? "3-Wall Wrap"
-        : `Orb · ${state.orbView === "inside" ? "Inside" : "Outside"}`;
+        : state.space === "orb"
+          ? `Orb · ${state.orbView === "inside" ? "Inside" : "Outside"}`
+          : state.space === "helix"
+            ? `Helix · ${state.helixTurns.toFixed(1)}×`
+            : state.space === "drum"
+              ? `Drum · ${state.orbView === "inside" ? "Inside" : "Outside"}`
+              : `Wave · ${WAVE_LABELS[state.waveOrient]}`;
 
   const rowClass =
     "absolute inset-x-0 flex h-(--row) items-center gap-[0.6em] pl-[0.95em] pr-[0.95em] select-none";
 
-  // Theme class overrides when Dark or Blueprint is selected in fullscreen studio
   const isCustomDark = fullscreen && state.theme === "dark";
   const isBlueprint = fullscreen && state.theme === "blueprint";
 
@@ -1945,7 +2462,6 @@ function PerspectiveBrowser({
         } as Record<string, string>) as CSSProperties
       }
     >
-      {/* The Screen: one ground parted by 1px hairlines (dissolves bezel on the Slab) */}
       <div
         data-part={fullscreen ? undefined : "screen"}
         className={cx(
@@ -1953,7 +2469,7 @@ function PerspectiveBrowser({
           fullscreen ? "h-full" : "rounded-[1.1em] player:h-full player:rounded-none player:bg-transparent",
         )}
       >
-        {/* TOP PATH BAR (identical height & hairline grammar to File Browser) */}
+        {/* TOP PATH BAR */}
         <div className="flex h-[2.6em] shrink-0 items-center justify-between gap-3 px-[1.05em] text-muted shadow-[0_1px_0_var(--line)] drawn:border-b">
           <div className="flex min-w-0 items-center gap-[0.45em] text-[0.92em] tracking-[-0.01em]">
             {fullscreen ? (
@@ -1961,7 +2477,7 @@ function PerspectiveBrowser({
                 ← Player
               </Link>
             ) : (
-              <span className="shrink-0">{ICONS.chamber}</span>
+              <span className="shrink-0">{SPACE_ICONS[state.space]}</span>
             )}
             <span aria-hidden className="text-subtle">
               /
@@ -1979,7 +2495,6 @@ function PerspectiveBrowser({
             <span className="truncate font-medium text-ink">{crumbTail}</span>
           </div>
 
-          {/* Live Copy Input + Studio / Reset link */}
           <div className="flex shrink-0 items-center gap-2.5">
             <label htmlFor={inputId} className="sr-only">
               Stage text
@@ -2101,7 +2616,7 @@ function PerspectiveBrowser({
           </div>
         </div>
 
-        {/* BOTTOM FOOTER: Tactile File-Browser Keycaps + Red Status Light + Readout */}
+        {/* BOTTOM FOOTER: Tactile Keycaps + Glowing Red Status Readout */}
         <div
           onMouseDown={(e) => e.preventDefault()}
           className="flex h-[2.75em] shrink-0 items-center gap-[0.3em] px-[0.55em] shadow-[0_-1px_0_var(--line)] drawn:border-t"
@@ -2112,7 +2627,6 @@ function PerspectiveBrowser({
           <FooterKey cap="right" onPress={() => adjustActive(1)} />
           <FooterKey cap="space" onPress={togglePlay} />
 
-          {/* Printed in page ink, identical to File Browser's readout */}
           <p
             aria-hidden
             className="ml-auto flex min-w-0 items-baseline gap-[0.45em] pr-[0.5em] leading-none tabular-nums"
@@ -2138,7 +2652,6 @@ function PerspectiveBrowser({
           </p>
         </div>
 
-        {/* Glass sheen overlay (dissolves automatically on the Slab) */}
         {!fullscreen && (
           <div
             aria-hidden
@@ -2198,7 +2711,6 @@ export default function TitleCrawlDemo() {
     setState((prev) => ({ ...prev, ...p }));
   }, []);
 
-  // Follow the Slab player's central Play / Pause hardware dial seamlessly
   useEffect(() => {
     const root = rootRef.current;
     const host = root?.closest("[data-transport]");

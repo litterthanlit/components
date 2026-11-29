@@ -26,8 +26,8 @@ export const registry: RegistryEntry[] = [
     slug: "title-crawl",
     title: "Title Crawl",
     description:
-      "A spatial perspective playground with its own full-viewport page at /title-crawl. Look inside a gridded 3D perspective chamber where a draggable yellow back wall sets the focal plane and letters ride the receding walls naturally from tiny at the deep back to huge at the front, wrap continuously 90° across three walls, or curve onto a morphable wireframe orb/eclipse viewed from outside or inside.",
-    tagline: "Gridded perspective chamber, 3-wall wrap, and morphable orb — with its own full-page studio.",
+      "Six 3D spatial typography playgrounds in one glass instrument, with its own full-viewport studio at /title-crawl: a flush gridded perspective chamber (Box) with Leica focus brackets, a 90° miter 3-Wall Wrap, a morphable wireframe Orb/Eclipse (Outside & Inside), a tapering Spiral Helix vortex tunnel, a curved architectural Drum/Rotunda (Outside & Inside), and an undulating 3D Wave terrain (Floor, Wall, Ribbon) — driven by a spring-gliding control rail and tactile footer keycaps.",
+    tagline: "Six 3D perspective spaces — Box, 3-Wall, Orb, Helix, Drum and Wave — on the Slab glass.",
     tags: ["typography", "motion", "pointer", "sound", "a11y"],
     date: "2026-11-29",
     status: "new",
