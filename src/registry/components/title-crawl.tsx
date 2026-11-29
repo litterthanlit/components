@@ -2,29 +2,32 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { play } from "@/lib/sound";
+import { hostTransport, play } from "@/lib/sound";
 import { Knob } from "@/registry/components/knob";
 
 /* ───────────────────────────────────────────────────────────────────────────
  * Perspective Chamber & Morphable Ellipsoid Orb Engine
  *
+ * Designed in the Slab player's material language: frosted glass ground,
+ * whisper-fine drafting hairlines, a refined amber-gold optical focus plane,
+ * and crisp monochrome ink that adapts seamlessly to light and dark themes
+ * (with Blueprint yellow+red still selectable in the full-page studio).
+ *
  * Three spatial playgrounds sharing one live 3D projection model:
  *   1. Box  — looking inside a gridded 1-point/2-point perspective room with
- *             a draggable yellow focal back wall; letters lie directly on the
- *             real 3D receding walls (Right, Floor, Left, Ceiling, or Tunnel).
+ *             a draggable optical focus back wall; letters lie directly on the
+ *             real 3D receding walls (Right, Floor, Left, Ceiling, or All 4).
  *   2. Wrap — one seamless stream entering huge on the Left wall, folding 90°
- *             across the tiny yellow focal Back wall, and expanding huge back
- *             out the Right wall.
- *   3. Orb  — a gridded wireframe sphere that morphs continuously into an
- *             eclipse / ellipsoid / tall ovoid / disk; letters curve directly
- *             onto the surface via per-glyph orthonormal tangent matrix3d,
- *             in either Outside (convex) or Inside (concave dome) view.
+ *             across the tiny focus Back wall, and expanding huge out Right.
+ *   3. Orb  — a gridded wireframe sphere morphing continuously into an
+ *             eclipse / ovoid / disk; letters curve directly onto the surface
+ *             via per-glyph orthonormal tangent matrix3d (Outside or Inside).
  * ─────────────────────────────────────────────────────────────────────────── */
 
 export type SpaceMode = "box" | "wrap" | "orb";
 export type WallFace = "right" | "floor" | "left" | "ceiling" | "tunnel";
 export type OrbView = "outside" | "inside";
-export type StudioTheme = "blueprint" | "obsidian" | "slate";
+export type StudioTheme = "slab" | "dark" | "blueprint";
 
 export interface PlaygroundState {
   text: string;
@@ -32,12 +35,12 @@ export interface PlaygroundState {
   wall: WallFace;
   orbView: OrbView;
   theme: StudioTheme;
-  /** Yellow focal point / perspective-origin (0.14..0.86) */
+  /** Focus vanishing anchor / perspective-origin (0.14..0.86) */
   focusX: number;
   focusY: number;
   /** Room depth multiplier (0.45..2.8) */
   depth: number;
-  /** Camera focal length multiplier — lower = wider dramatic lens (0.48..2.4) */
+  /** Camera focal length multiplier — lower = wider dramatic lens (0.48..2.2) */
   lens: number;
   /** Chamber pan / orb yaw (degrees) */
   pan: number;
@@ -47,11 +50,11 @@ export interface PlaygroundState {
   ellipseX: number;
   /** Ellipsoid vertical morph (0.35..1.45) */
   ellipseY: number;
-  /** Scroll speed (-2..3, 0 = frozen) */
+  /** Scroll speed (-2.2..3.0, 0 = freeze) */
   speed: number;
   /** Letter scale (0.55..1.65) */
   size: number;
-  /** Letter spacing in em (-0.04..0.28) */
+  /** Letter spacing in em (-0.04..0.26) */
   track: number;
   /** Parallel text rows / latitude bands (1..3) */
   bands: number;
@@ -61,7 +64,7 @@ export interface PlaygroundState {
   gridDivs: number;
   /** Show perspective wall / meridian guidelines */
   showGrid: boolean;
-  /** Highlight yellow focal back wall / horizon ring */
+  /** Highlight optical focus back wall / horizon ring */
   showFocus: boolean;
   /** Playback state */
   playing: boolean;
@@ -72,20 +75,20 @@ export const INITIAL_STATE: PlaygroundState = {
   space: "box",
   wall: "right",
   orbView: "outside",
-  theme: "blueprint",
-  focusX: 0.35,
-  focusY: 0.48,
+  theme: "slab",
+  focusX: 0.36,
+  focusY: 0.49,
   depth: 1.35,
-  lens: 0.88,
+  lens: 0.9,
   pan: 0,
   tilt: 0,
   ellipseX: 1.38,
   ellipseY: 0.78,
-  speed: 0.85,
+  speed: 0.82,
   size: 1.0,
   track: 0.04,
   bands: 1,
-  fog: 0.52,
+  fog: 0.56,
   gridDivs: 4,
   showGrid: true,
   showFocus: true,
@@ -106,81 +109,89 @@ interface ThemeTokens {
   focusGlow: string;
   textInk: string;
   bandWash: string;
-  fogRgb: string;
-  uiBg: string;
-  uiBorder: string;
-  uiInk: string;
-  uiMuted: string;
-  uiPillActiveBg: string;
-  uiPillActiveInk: string;
+  fogBase: string;
+  needleColor: string;
+  consoleBg: string;
+  consoleBorder: string;
+  consoleInk: string;
+  consoleMuted: string;
+  keyFace: string;
+  keyShadow: string;
+  inputBg: string;
 }
 
 const THEMES: Record<StudioTheme, ThemeTokens> = {
+  slab: {
+    label: "Glass",
+    stageBg: "var(--device-pane-panel)",
+    wallFloor: "color-mix(in oklab, var(--ink) 3.4%, transparent)",
+    wallCeiling: "color-mix(in oklab, var(--ink) 1.2%, transparent)",
+    wallSide: "color-mix(in oklab, var(--ink) 2.1%, transparent)",
+    frameStroke: "color-mix(in oklab, var(--ink) 34%, transparent)",
+    gridStroke: "color-mix(in oklab, var(--ink) 14%, transparent)",
+    gridBackStroke: "color-mix(in oklab, var(--ink) 8%, transparent)",
+    focusStroke: "#d99b06",
+    focusFill: "color-mix(in oklab, #eab308 6.5%, transparent)",
+    focusGlow: "0 0 22px color-mix(in oklab, #eab308 16%, transparent)",
+    textInk: "var(--ink)",
+    bandWash: "transparent",
+    fogBase: "var(--device-pane-panel)",
+    needleColor: "var(--device-rec)",
+    consoleBg: "color-mix(in oklab, var(--device-pane-panel) 88%, transparent)",
+    consoleBorder: "var(--line-strong)",
+    consoleInk: "var(--ink)",
+    consoleMuted: "color-mix(in oklab, var(--ink) 48%, transparent)",
+    keyFace: "var(--device-key-face)",
+    keyShadow: "var(--device-key-shadow)",
+    inputBg: "color-mix(in oklab, var(--ink) 4%, transparent)",
+  },
+  dark: {
+    label: "Dark",
+    stageBg: "#0c0d0f",
+    wallFloor: "rgba(255, 255, 255, 0.04)",
+    wallCeiling: "rgba(255, 255, 255, 0.015)",
+    wallSide: "rgba(255, 255, 255, 0.025)",
+    frameStroke: "rgba(244, 244, 246, 0.36)",
+    gridStroke: "rgba(244, 244, 246, 0.14)",
+    gridBackStroke: "rgba(244, 244, 246, 0.08)",
+    focusStroke: "#eab308",
+    focusFill: "rgba(234, 179, 8, 0.07)",
+    focusGlow: "0 0 32px rgba(234, 179, 8, 0.22)",
+    textInk: "#f3f4f6",
+    bandWash: "transparent",
+    fogBase: "#0c0d0f",
+    needleColor: "#e5484d",
+    consoleBg: "rgba(15, 16, 19, 0.86)",
+    consoleBorder: "rgba(255, 255, 255, 0.11)",
+    consoleInk: "#f3f4f6",
+    consoleMuted: "rgba(243, 244, 246, 0.46)",
+    keyFace: "linear-gradient(180deg, #1d1f24 0%, #15171b 100%)",
+    keyShadow: "inset 0 1px 0 rgba(255,255,255,0.08), 0 0 0 1px rgba(0,0,0,0.6), 0 2px 0 0 #070809",
+    inputBg: "rgba(255, 255, 255, 0.05)",
+  },
   blueprint: {
     label: "Blueprint",
     stageBg: "#f3f2ee",
-    wallFloor: "rgba(20, 20, 22, 0.055)",
-    wallCeiling: "rgba(20, 20, 22, 0.02)",
-    wallSide: "rgba(20, 20, 22, 0.032)",
-    frameStroke: "rgba(20, 20, 22, 0.78)",
-    gridStroke: "rgba(20, 20, 22, 0.28)",
-    gridBackStroke: "rgba(20, 20, 22, 0.14)",
-    focusStroke: "#eab308",
-    focusFill: "rgba(234, 179, 8, 0.11)",
-    focusGlow: "0 0 28px rgba(234, 179, 8, 0.24)",
-    textInk: "#dc2626",
-    bandWash: "rgba(220, 38, 38, 0.05)",
-    fogRgb: "243, 242, 238",
-    uiBg: "rgba(255, 255, 255, 0.86)",
-    uiBorder: "rgba(20, 20, 22, 0.12)",
-    uiInk: "#141416",
-    uiMuted: "#626269",
-    uiPillActiveBg: "#141416",
-    uiPillActiveInk: "#f7f7f5",
-  },
-  obsidian: {
-    label: "Obsidian",
-    stageBg: "#0b0b0e",
-    wallFloor: "rgba(255, 255, 255, 0.05)",
-    wallCeiling: "rgba(255, 255, 255, 0.018)",
-    wallSide: "rgba(255, 255, 255, 0.03)",
-    frameStroke: "rgba(244, 244, 246, 0.65)",
-    gridStroke: "rgba(244, 244, 246, 0.22)",
-    gridBackStroke: "rgba(244, 244, 246, 0.10)",
-    focusStroke: "#facc15",
-    focusFill: "rgba(250, 204, 21, 0.09)",
-    focusGlow: "0 0 38px rgba(250, 204, 21, 0.30)",
-    textInk: "#f43f5e",
-    bandWash: "rgba(244, 63, 94, 0.07)",
-    fogRgb: "11, 11, 14",
-    uiBg: "rgba(18, 18, 22, 0.86)",
-    uiBorder: "rgba(255, 255, 255, 0.12)",
-    uiInk: "#f4f4f6",
-    uiMuted: "#9898a2",
-    uiPillActiveBg: "#f4f4f6",
-    uiPillActiveInk: "#0b0b0e",
-  },
-  slate: {
-    label: "Slate",
-    stageBg: "#e7e6e2",
-    wallFloor: "rgba(20, 20, 22, 0.055)",
-    wallCeiling: "rgba(20, 20, 22, 0.02)",
-    wallSide: "rgba(20, 20, 22, 0.032)",
-    frameStroke: "rgba(20, 20, 22, 0.72)",
-    gridStroke: "rgba(20, 20, 22, 0.24)",
+    wallFloor: "rgba(20, 20, 22, 0.045)",
+    wallCeiling: "rgba(20, 20, 22, 0.018)",
+    wallSide: "rgba(20, 20, 22, 0.026)",
+    frameStroke: "rgba(20, 20, 22, 0.62)",
+    gridStroke: "rgba(20, 20, 22, 0.22)",
     gridBackStroke: "rgba(20, 20, 22, 0.12)",
     focusStroke: "#eab308",
-    focusFill: "rgba(234, 179, 8, 0.09)",
-    focusGlow: "0 0 22px rgba(234, 179, 8, 0.20)",
-    textInk: "#161618",
-    bandWash: "rgba(20, 20, 22, 0.03)",
-    fogRgb: "231, 230, 226",
-    uiBg: "rgba(248, 248, 246, 0.88)",
-    uiBorder: "rgba(20, 20, 22, 0.12)",
-    uiInk: "#141416",
-    uiMuted: "#5e5e65",
-    uiPillActiveBg: "#141416",
-    uiPillActiveInk: "#f8f8f6",
+    focusFill: "rgba(234, 179, 8, 0.11)",
+    focusGlow: "0 0 24px rgba(234, 179, 8, 0.22)",
+    textInk: "#dc2626",
+    bandWash: "rgba(220, 38, 38, 0.04)",
+    fogBase: "#f3f2ee",
+    needleColor: "#dc2626",
+    consoleBg: "rgba(247, 246, 242, 0.88)",
+    consoleBorder: "rgba(20, 20, 22, 0.12)",
+    consoleInk: "#141416",
+    consoleMuted: "rgba(20, 20, 22, 0.50)",
+    keyFace: "linear-gradient(180deg, #ffffff 0%, #efeee9 100%)",
+    keyShadow: "inset 0 1px 0 #ffffff, 0 0 0 1px rgba(0,0,0,0.12), 0 2px 0 0 #c6c4bc",
+    inputBg: "rgba(20, 20, 22, 0.045)",
   },
 };
 
@@ -192,8 +203,8 @@ const ORB_PRESETS = [
 ] as const;
 
 const WALL_FOCUS_DEFAULTS: Record<WallFace, [number, number]> = {
-  right: [0.35, 0.48],
-  left: [0.65, 0.48],
+  right: [0.36, 0.49],
+  left: [0.64, 0.49],
   floor: [0.5, 0.34],
   ceiling: [0.5, 0.66],
   tunnel: [0.5, 0.5],
@@ -225,12 +236,10 @@ function cross3(a: Vec3, b: Vec3): Vec3 {
   ];
 }
 
-/** Build 3×3 rotation matrix from yaw (Y), pitch (X), roll (Z) in radians. */
 function makeRotMatrix(rx: number, ry: number, rz: number): number[] {
   const cx = Math.cos(rx), sx = Math.sin(rx);
   const cy = Math.cos(ry), sy = Math.sin(ry);
   const cz = Math.cos(rz), sz = Math.sin(rz);
-  // R = Rz * Rx * Ry
   return [
     cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy,
     sz * cy + cz * sx * sy,  cz * cx, sz * sy - cz * sx * cy,
@@ -246,10 +255,6 @@ function mulMat3(m: number[], v: Vec3): Vec3 {
   ];
 }
 
-/**
- * Cumulative arc-length lookup table around an ellipse of radii (a, b)
- * so glyphs stay evenly spaced even on extreme eclipse/disk morphs.
- */
 function buildEllipseArcTable(a: number, b: number, steps = 128) {
   const cum = new Float64Array(steps + 1);
   let total = 0;
@@ -283,7 +288,7 @@ function thetaForArcFraction(
   return ((lo + local) / table.steps) * Math.PI * 2;
 }
 
-/* ── SVG Wall Grid Component (Rendered directly on each 3D wall plane) ──── */
+/* ── Wall Drafting Grid SVG & Marquee Strip ─────────────────────────────── */
 
 function WallGridSvg({
   divs,
@@ -344,7 +349,7 @@ function WallGridSvg({
           height={100}
           fill="none"
           stroke={frameStroke}
-          strokeWidth={1.1}
+          strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
       )}
@@ -362,7 +367,7 @@ function WallMarquee({
   fogDirection,
   textInk,
   bandWash,
-  fogRgb,
+  fogBase,
   onTrackRef,
 }: {
   wall: "left" | "back" | "right";
@@ -374,10 +379,11 @@ function WallMarquee({
   fogDirection: "to right" | "to left" | "none";
   textInk: string;
   bandWash: string;
-  fogRgb: string;
+  fogBase: string;
   onTrackRef: (wall: "left" | "back" | "right", band: number, node: HTMLDivElement | null) => void;
 }) {
   const repeatCount = 10;
+  const fogPct = Math.round(fog * 74);
   return (
     <>
       <div
@@ -396,7 +402,7 @@ function WallMarquee({
               style={{
                 color: textInk,
                 fontSize: `${wallFontSize}px`,
-                fontWeight: 700,
+                fontWeight: 600,
                 letterSpacing: `${track}em`,
                 lineHeight: 0.94,
               }}
@@ -410,12 +416,12 @@ function WallMarquee({
           </div>
         ))}
       </div>
-      {fogDirection !== "none" && fog > 0.01 && (
+      {fogDirection !== "none" && fogPct > 1 && (
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{
-            background: `linear-gradient(${fogDirection}, rgba(${fogRgb}, ${(fog * 0.72).toFixed(2)}) 0%, rgba(${fogRgb}, 0) 68%)`,
+            background: `linear-gradient(${fogDirection}, color-mix(in oklab, ${fogBase} ${fogPct}%, transparent) 0%, transparent 68%)`,
           }}
         />
       )}
@@ -429,6 +435,7 @@ interface PerspectiveStageProps {
   state: PlaygroundState;
   onPatch: (patch: Partial<PlaygroundState>) => void;
   fullscreen?: boolean;
+  transparentBg?: boolean;
   hudOffsetY?: number;
   className?: string;
 }
@@ -437,14 +444,14 @@ export function PerspectiveStage({
   state,
   onPatch,
   fullscreen = false,
+  transparentBg = false,
   hudOffsetY = 0,
   className = "",
 }: PerspectiveStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
-  const [boxSize, setBoxSize] = useState({ w: 800, h: 500 });
+  const [boxSize, setBoxSize] = useState({ w: 800, h: 480 });
   const [dragging, setDragging] = useState(false);
 
-  // Refs for 60fps imperative animation without React re-render overhead
   const stateRef = useRef(state);
   useEffect(() => {
     stateRef.current = state;
@@ -460,7 +467,6 @@ export function PerspectiveStage({
     hudOffsetRef.current = hudOffsetY;
   }, [hudOffsetY]);
 
-  // Wall marquee track refs (for zero-jank 60fps translate3d)
   const rightTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
   const leftTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
   const backTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -469,14 +475,12 @@ export function PerspectiveStage({
   const measureHorizontalRef = useRef<HTMLSpanElement | null>(null);
   const measureVerticalRef = useRef<HTMLDivElement | null>(null);
 
-  // Orb DOM refs (SVG wireframe paths + curved 3D glyph spans)
   const orbBackGridRef = useRef<SVGPathElement | null>(null);
   const orbFrontGridRef = useRef<SVGPathElement | null>(null);
   const orbFocusRingRef = useRef<SVGPathElement | null>(null);
   const orbRimRef = useRef<SVGPathElement | null>(null);
   const orbGlyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
-  // Live animation phase + orb spin inertia
   const phaseRef = useRef(0);
   const orbSpinRef = useRef({ yaw: 0.25, pitch: -0.26, vyaw: 0, vpitch: 0 });
   const pointerRef = useRef<{
@@ -486,7 +490,6 @@ export function PerspectiveStage({
     lastY: number;
   }>({ active: false, id: -1, lastX: 0, lastY: 0 });
 
-  // Measure stage cleanly via ResizeObserver
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -506,26 +509,22 @@ export function PerspectiveStage({
   const cleanText = state.text.trim() || "WE ARE OUTSIDE";
   const unitCopy = `${cleanText}   ·   `;
 
-  // Chamber geometry derived directly from measured stage
-  const roomW = Math.max(160, Math.round(boxSize.w * (fullscreen ? 0.84 : 0.88)));
+  const roomW = Math.max(160, Math.round(boxSize.w * (fullscreen ? 0.84 : 0.92)));
   const roomH = Math.max(
     90,
-    Math.round(boxSize.h * (fullscreen ? (hudOffsetY !== 0 ? 0.66 : 0.82) : 0.84)),
+    Math.round(boxSize.h * (fullscreen ? (hudOffsetY !== 0 ? 0.64 : 0.82) : 0.88)),
   );
   const baseUnit = Math.min(roomW, roomH);
   const depthPx = Math.max(120, Math.round(baseUnit * state.depth));
   const lensPx = Math.max(140, Math.round(baseUnit * state.lens));
 
-  // Font sizing for crisp high-res wall typography
   const wallFontSize = Math.round(
     (roomH / Math.max(1, state.bands * 1.15)) * 0.44 * state.size,
   );
-  const verticalFontSize = Math.round(roomW * 0.088 * state.size);
+  const verticalFontSize = Math.round(roomW * 0.086 * state.size);
 
-  // Build orb character slots (1–3 latitude bands wrapping around the ellipsoid)
   const orbSlots = useMemo(() => {
     const basePhrase = `${cleanText} · `;
-    // Target ~22–34 glyphs per latitude ring so the text wraps smoothly around 360°
     let ring = basePhrase;
     while (ring.length < 22) ring += basePhrase;
     if (ring.length > 40) ring = ring.slice(0, 40);
@@ -554,7 +553,7 @@ export function PerspectiveStage({
     return list;
   }, [cleanText, state.bands]);
 
-  // Unified 60fps rAF loop driving both Chamber marquee walls and Orb curving glyphs + wireframe SVG
+  // Unified 60fps loop driving both Chamber marquee walls and Orb curving glyphs + wireframe SVG
   useEffect(() => {
     let raf = 0;
     let last = performance.now();
@@ -564,8 +563,9 @@ export function PerspectiveStage({
       last = now;
       const st = stateRef.current;
       const { w, h } = sizeRef.current;
-      const rW = Math.max(160, Math.round(w * (fullscreen ? 0.84 : 0.88)));
-      const rH = Math.max(110, Math.round(h * (fullscreen ? 0.78 : 0.84)));
+      const yOff = hudOffsetRef.current;
+      const rW = Math.max(160, Math.round(w * (fullscreen ? 0.84 : 0.92)));
+      const rH = Math.max(90, Math.round(h * (fullscreen ? (yOff !== 0 ? 0.64 : 0.82) : 0.88)));
       const unit = Math.min(rW, rH);
       const dPx = Math.max(120, Math.round(unit * st.depth));
 
@@ -573,10 +573,9 @@ export function PerspectiveStage({
         phaseRef.current += dt * st.speed;
       }
 
-      /* ── 1. CHAMBER WALL MARQUEES (BOX & 3-WALL WRAP) ── */
       if (st.space === "box" || st.space === "wrap") {
         const cycleW = Math.max(80, measureHorizontalRef.current?.offsetWidth ?? 320);
-        const pxPhase = phaseRef.current * 145;
+        const pxPhase = phaseRef.current * 140;
 
         const setRow = (el: HTMLDivElement | null, shiftPx: number) => {
           if (!el) return;
@@ -587,32 +586,27 @@ export function PerspectiveStage({
         for (let b = 0; b < st.bands; b++) {
           const dir = st.bands > 1 && b % 2 === 1 ? -0.82 : 1;
           const p = pxPhase * dir + b * (cycleW * 0.37);
-
           if (st.space === "wrap") {
-            // Exact seam-locked 3-wall belt: Left (0..dPx) → Back (dPx..dPx+rW) → Right (dPx+rW..2*dPx+rW)
             setRow(leftTrackRefs.current[b], p);
             setRow(backTrackRefs.current[b], p - dPx);
             setRow(rightTrackRefs.current[b], p - dPx - rW);
           } else {
-            // Single / tunnel walls: Right streams back→front (+p), Left streams front→back (-p)
             setRow(rightTrackRefs.current[b], p);
             setRow(leftTrackRefs.current[b], -p);
           }
         }
 
-        // Floor & Ceiling vertical crawl
         const cycleH = Math.max(60, measureVerticalRef.current?.offsetHeight ?? 200);
-        const vPhase = mod(-phaseRef.current * 95, cycleH);
         if (floorTrackRef.current) {
+          const vPhase = mod(-phaseRef.current * 92, cycleH);
           floorTrackRef.current.style.transform = `translate3d(0, ${(vPhase - cycleH).toFixed(2)}px, 0)`;
         }
         if (ceilingTrackRef.current) {
-          const cPhase = mod(phaseRef.current * 95, cycleH);
+          const cPhase = mod(phaseRef.current * 92, cycleH);
           ceilingTrackRef.current.style.transform = `translate3d(0, ${(cPhase - cycleH).toFixed(2)}px, 0)`;
         }
       }
 
-      /* ── 2. MORPHABLE GRIDDED ELLIPSOID ORB (OUTSIDE & INSIDE) ── */
       if (st.space === "orb") {
         const spin = orbSpinRef.current;
         if (!pointerRef.current.active) {
@@ -623,13 +617,11 @@ export function PerspectiveStage({
         }
 
         const isInside = st.orbView === "inside";
-        const yOff = hudOffsetRef.current;
-        const baseR = Math.min(w, h) * (isInside ? 0.56 : yOff !== 0 ? 0.30 : 0.33);
+        const baseR = Math.min(w, h) * (isInside ? 0.56 : yOff !== 0 ? 0.3 : 0.35);
         const Rx = baseR * st.ellipseX;
         const Ry = baseR * st.ellipseY;
         const Rz = baseR * Math.sqrt(st.ellipseX * 0.8 + 0.2);
 
-        // Camera projection synced identically to the CSS stage perspective & perspective-origin
         const fov = Math.max(Rz * (isInside ? 1.52 : 1.65), unit * st.lens);
         const zCenter = isInside ? Rz * 0.14 : -baseR * (st.depth - 1.0) * 0.55;
         const cx = w * 0.5;
@@ -654,7 +646,6 @@ export function PerspectiveStage({
           };
         };
 
-        // Draw synchronized 3D wireframe latitude & longitude guidelines + yellow focal ring
         let backD = "";
         let frontD = "";
         let focusD = "";
@@ -665,9 +656,8 @@ export function PerspectiveStage({
           const lonCount = Math.max(4, st.gridDivs * 2);
           const STEPS = 52;
 
-          // Latitude parallels
           for (let li = 1; li < latCount; li++) {
-            const lat = ((li / latCount) - 0.5) * Math.PI * 0.88;
+            const lat = (li / latCount - 0.5) * Math.PI * 0.88;
             const cLat = Math.cos(lat);
             const sLat = Math.sin(lat);
             const isEquator = Math.abs(lat) < 0.08;
@@ -691,7 +681,6 @@ export function PerspectiveStage({
             }
           }
 
-          // Longitude meridians
           for (let mi = 0; mi < lonCount; mi++) {
             const lon = (mi / lonCount) * Math.PI;
             const cLon = Math.cos(lon);
@@ -712,8 +701,6 @@ export function PerspectiveStage({
           }
         }
 
-        // Yellow Focus Ring: in Inside mode, a glowing inner focal horizon ring at the deep back pole;
-        // in Outside mode, an inner focal core ring (echoing the yellow focus back wall of the Box!)
         if (st.showFocus) {
           const STEPS = 56;
           if (isInside) {
@@ -729,7 +716,6 @@ export function PerspectiveStage({
               focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
             }
           } else {
-            // Subtle inner core focal circle centered in the ellipsoid
             const coreR = Math.min(Rx, Ry) * 0.34;
             for (let i = 0; i < STEPS; i++) {
               const t0 = (i / STEPS) * Math.PI * 2;
@@ -746,7 +732,6 @@ export function PerspectiveStage({
         if (orbFocusRingRef.current) orbFocusRingRef.current.setAttribute("d", focusD);
         if (orbRimRef.current) orbRimRef.current.setAttribute("d", rimD);
 
-        // Position every single letter on the curved 3D ellipsoid surface via exact orthonormal tangent matrix3d!
         const arcTables = new Map<number, ReturnType<typeof buildEllipseArcTable>>();
         const getArcTable = (lat: number) => {
           let t = arcTables.get(lat);
@@ -758,19 +743,14 @@ export function PerspectiveStage({
           return t;
         };
 
-        // Pre-compute tracking density spread around the ring
-        const angularScale = 1 + st.track * 1.4;
+        const angularScale = clamp(1 + st.track * 1.4, 0.72, 1.0);
         const surfaceLift = isInside ? 0.985 : 1.018;
 
         for (let idx = 0; idx < orbGlyphRefs.current.length; idx++) {
           const span = orbGlyphRefs.current[idx];
           if (!span) continue;
           const slot = orbSlots[idx];
-          if (!slot) {
-            span.style.opacity = "0";
-            continue;
-          }
-          if (slot.ch === " ") {
+          if (!slot || slot.ch === " ") {
             span.style.opacity = "0";
             continue;
           }
@@ -780,10 +760,9 @@ export function PerspectiveStage({
           const sLat = Math.sin(lat);
           const table = getArcTable(lat);
 
-          // Alternate counter-rotation subtly for multi-band rings; reverse progression on Inside concave back wall so copy reads left-to-right
           const bandSpeedMul = slot.bandIdx % 2 === 1 ? -0.72 : 1;
           const baseFrac =
-            (slot.charIdx / slot.ringLen) * clamp(angularScale, 0.72, 1.0) +
+            (slot.charIdx / slot.ringLen) * angularScale +
             phaseRef.current * 0.11 * bandSpeedMul +
             slot.bandIdx * 0.21;
           const th = thetaForArcFraction(table, isInside ? 0.5 - baseFrac : baseFrac);
@@ -791,14 +770,12 @@ export function PerspectiveStage({
           const sTh = Math.sin(th);
           const cTh = Math.cos(th);
 
-          // Exact ellipsoid point
           const p0: Vec3 = [
             Rx * surfaceLift * sTh * cLat,
             Ry * surfaceLift * sLat,
             Rz * surfaceLift * cTh * cLat,
           ];
 
-          // Exact partial derivatives along longitude (dθ) and latitude (dφ)
           const dTheta: Vec3 = [Rx * cTh * cLat, 0, -Rz * sTh * cLat];
           const dPhi: Vec3 = [-Rx * sTh * sLat, Ry * cLat, -Rz * cTh * sLat];
 
@@ -806,7 +783,6 @@ export function PerspectiveStage({
           let N0 = normalize3(cross3(T0, dPhi));
           const B0 = normalize3(cross3(N0, T0));
 
-          // Inside mode faces inward toward the viewer so concave back-wall text reads left-to-right!
           if (isInside) {
             T0 = [-T0[0], -T0[1], -T0[2]];
             N0 = [-N0[0], -N0[1], -N0[2]];
@@ -818,33 +794,27 @@ export function PerspectiveStage({
           const N = mulMat3(Rmat, N0);
           const pz = p[2] + zCenter;
 
-          // Cull glyphs behind camera in Inside mode
           if (pz > fov - 65) {
             span.style.opacity = "0";
             continue;
           }
 
-          // Compute depth visibility & atmospheric fog
           const frontness = clamp((p[2] + Rz) / (2 * Rz), 0, 1);
           let op = 1;
           if (isInside) {
-            // In Inside mode, view vector points toward +z, so concave back-wall normals have N[2] > 0!
             const facing = N[2];
             if (facing <= -0.08) {
               op = 0;
             } else {
               const edgeFade = clamp((facing + 0.08) / 0.32, 0, 1);
-              // Deeper concave back wall softens with fog; close curved periphery shines bold
               const depthFade = 1 - st.fog * (1 - frontness) * 0.72;
               op = edgeFade * depthFade;
             }
           } else {
-            // In Outside mode, front hemisphere crisp, far hemisphere visible & attenuated through wireframe!
-            const backFloor = Math.max(0.08, 0.36 * (1 - st.fog * 0.78));
-            op = backFloor + Math.pow(frontness, 1.6) * (1 - backFloor);
+            const backFloor = Math.max(0.08, 0.34 * (1 - st.fog * 0.78));
+            op = backFloor + Math.pow(frontness, 1.65) * (1 - backFloor);
           }
 
-          // High-DPI glyph sharpness: rendered at 2x font-size, scaled down by 0.5x in the tangent plane
           const glyphScale = 0.5;
           const m = [
             T[0] * glyphScale, T[1] * glyphScale, T[2] * glyphScale, 0,
@@ -865,8 +835,6 @@ export function PerspectiveStage({
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [fullscreen, orbSlots]);
-
-  /* ── Direct Stage Pointer Manipulation (Drag Yellow Focus / Spin Orb) ─── */
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -926,13 +894,12 @@ export function PerspectiveStage({
     (e: React.WheelEvent<HTMLDivElement>) => {
       if (!fullscreen) return;
       e.preventDefault();
-      const nextLens = clamp(stateRef.current.lens + e.deltaY * 0.0012, 0.48, 2.4);
+      const nextLens = clamp(stateRef.current.lens + e.deltaY * 0.0012, 0.48, 2.2);
       onPatch({ lens: Number(nextLens.toFixed(2)) });
     },
     [fullscreen, onPatch],
   );
 
-  // Determine which walls show text in Box / Wrap mode
   const showRightText =
     state.space === "wrap" ||
     (state.space === "box" && (state.wall === "right" || state.wall === "tunnel"));
@@ -956,15 +923,15 @@ export function PerspectiveStage({
 
   const orbBaseR =
     Math.min(boxSize.w, boxSize.h) *
-    (state.orbView === "inside" ? 0.56 : hudOffsetY !== 0 ? 0.30 : 0.33);
+    (state.orbView === "inside" ? 0.56 : hudOffsetY !== 0 ? 0.3 : 0.35);
   const orbFov = Math.max(
     orbBaseR * Math.sqrt(state.ellipseX * 0.8 + 0.2) * (state.orbView === "inside" ? 1.52 : 1.65),
     baseUnit * state.lens,
   );
-  // Rendered at 2× native font-size and scaled down 0.5× in matrix3d for razor-sharp close-up glyphs
   const orbGlyphFontSize = Math.round(
     orbBaseR * 0.27 * state.size * 2 * (state.bands === 3 ? 0.78 : state.bands === 2 ? 0.88 : 1),
   );
+  const vertFogPct = Math.round(state.fog * 78);
 
   return (
     <div
@@ -976,19 +943,19 @@ export function PerspectiveStage({
       onWheel={handleWheel}
       className={`relative select-none overflow-hidden touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"} ${className}`}
       style={{
-        backgroundColor: theme.stageBg,
+        background: transparentBg ? "transparent" : theme.stageBg,
         perspective: `${state.space === "orb" ? Math.round(orbFov) : lensPx}px`,
         perspectiveOrigin: `${(state.focusX * 100).toFixed(2)}% calc(${(state.focusY * 100).toFixed(2)}% + ${hudOffsetY}px)`,
       }}
     >
-      {/* Hidden offscreen rulers for exact sub-pixel seamless marquee loop lengths */}
+      {/* Hidden offscreen rulers for sub-pixel seamless marquee loops */}
       <span
         ref={measureHorizontalRef}
         aria-hidden
         className="pointer-events-none invisible absolute left-0 top-0 whitespace-pre"
         style={{
           fontSize: `${wallFontSize}px`,
-          fontWeight: 700,
+          fontWeight: 600,
           letterSpacing: `${state.track}em`,
           lineHeight: 0.94,
         }}
@@ -1002,7 +969,7 @@ export function PerspectiveStage({
         style={{
           width: `${roomW * 0.88}px`,
           fontSize: `${verticalFontSize}px`,
-          fontWeight: 700,
+          fontWeight: 600,
           letterSpacing: `${state.track}em`,
           lineHeight: 1.15,
           paddingBottom: `${Math.round(verticalFontSize * 0.55)}px`,
@@ -1021,7 +988,7 @@ export function PerspectiveStage({
             transform: `rotateX(${state.tilt.toFixed(1)}deg) rotateY(${state.pan.toFixed(1)}deg)`,
           }}
         >
-          {/* BACK WALL — YELLOW FOCUS PLANE (z = -depthPx) */}
+          {/* BACK WALL — OPTICAL FOCUS PLANE (z = -depthPx) */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -1032,20 +999,23 @@ export function PerspectiveStage({
               transform: `translate3d(0, 0, ${-depthPx}px)`,
               backgroundColor: state.showFocus ? theme.focusFill : "transparent",
               boxShadow: state.showFocus
-                ? `inset 0 0 0 2.5px ${theme.focusStroke}, ${theme.focusGlow}`
+                ? `inset 0 0 0 1.75px ${theme.focusStroke}, ${theme.focusGlow}`
                 : state.showGrid
-                  ? `inset 0 0 0 1.25px ${theme.frameStroke}`
+                  ? `inset 0 0 0 1px ${theme.frameStroke}`
                   : "none",
             }}
           >
             <WallGridSvg
               divs={state.gridDivs}
-              stroke={state.showFocus ? "rgba(234, 179, 8, 0.22)" : theme.gridBackStroke}
+              stroke={
+                state.showFocus
+                  ? "color-mix(in oklab, #eab308 20%, transparent)"
+                  : theme.gridBackStroke
+              }
               frameStroke={theme.frameStroke}
               showGrid={state.showGrid}
               isBack
             />
-            {/* Focus reticle ticks in the corners of the yellow focal wall */}
             {state.showFocus && (
               <svg
                 aria-hidden
@@ -1054,24 +1024,24 @@ export function PerspectiveStage({
                 className="pointer-events-none absolute inset-0 h-full w-full"
               >
                 <line
-                  x1={47}
+                  x1={47.5}
                   y1={50}
-                  x2={53}
+                  x2={52.5}
                   y2={50}
                   stroke={theme.focusStroke}
-                  strokeWidth={1.2}
+                  strokeWidth={1.1}
                   vectorEffect="non-scaling-stroke"
-                  opacity={0.7}
+                  opacity={0.75}
                 />
                 <line
                   x1={50}
-                  y1={46}
+                  y1={46.5}
                   x2={50}
-                  y2={54}
+                  y2={53.5}
                   stroke={theme.focusStroke}
-                  strokeWidth={1.2}
+                  strokeWidth={1.1}
                   vectorEffect="non-scaling-stroke"
-                  opacity={0.7}
+                  opacity={0.75}
                 />
               </svg>
             )}
@@ -1086,13 +1056,13 @@ export function PerspectiveStage({
                 fogDirection="none"
                 textInk={theme.textInk}
                 bandWash={theme.bandWash}
-                fogRgb={theme.fogRgb}
+                fogBase={theme.fogBase}
                 onTrackRef={handleTrackRef}
               />
             )}
           </div>
 
-          {/* RIGHT RECEDING WALL (exact IMG_1184.png wall: tiny at back → huge at front) */}
+          {/* RIGHT RECEDING WALL */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -1122,13 +1092,13 @@ export function PerspectiveStage({
                 fogDirection="to right"
                 textInk={theme.textInk}
                 bandWash={theme.bandWash}
-                fogRgb={theme.fogRgb}
+                fogBase={theme.fogBase}
                 onTrackRef={handleTrackRef}
               />
             )}
           </div>
 
-          {/* LEFT RECEDING WALL (huge at front → tiny at back) */}
+          {/* LEFT RECEDING WALL */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -1158,13 +1128,13 @@ export function PerspectiveStage({
                 fogDirection="to left"
                 textInk={theme.textInk}
                 bandWash={theme.bandWash}
-                fogRgb={theme.fogRgb}
+                fogBase={theme.fogBase}
                 onTrackRef={handleTrackRef}
               />
             )}
           </div>
 
-          {/* FLOOR WALL (Star Wars crawl inside the gridded box!) */}
+          {/* FLOOR WALL */}
           <div
             className="absolute left-1/2 top-1/2 overflow-hidden"
             style={{
@@ -1196,7 +1166,7 @@ export function PerspectiveStage({
                       width: `${roomW * 0.88}px`,
                       color: theme.textInk,
                       fontSize: `${verticalFontSize}px`,
-                      fontWeight: 700,
+                      fontWeight: 600,
                       letterSpacing: `${state.track}em`,
                       lineHeight: 1.15,
                     }}
@@ -1212,12 +1182,12 @@ export function PerspectiveStage({
                     ))}
                   </div>
                 </div>
-                {state.fog > 0.01 && (
+                {vertFogPct > 1 && (
                   <div
                     aria-hidden
                     className="pointer-events-none absolute inset-0"
                     style={{
-                      background: `linear-gradient(to bottom, rgba(${theme.fogRgb}, ${(state.fog * 0.78).toFixed(2)}) 0%, rgba(${theme.fogRgb}, 0) 64%)`,
+                      background: `linear-gradient(to bottom, color-mix(in oklab, ${theme.fogBase} ${vertFogPct}%, transparent) 0%, transparent 64%)`,
                     }}
                   />
                 )}
@@ -1257,7 +1227,7 @@ export function PerspectiveStage({
                       width: `${roomW * 0.88}px`,
                       color: theme.textInk,
                       fontSize: `${verticalFontSize}px`,
-                      fontWeight: 700,
+                      fontWeight: 600,
                       letterSpacing: `${state.track}em`,
                       lineHeight: 1.15,
                     }}
@@ -1273,12 +1243,12 @@ export function PerspectiveStage({
                     ))}
                   </div>
                 </div>
-                {state.fog > 0.01 && (
+                {vertFogPct > 1 && (
                   <div
                     aria-hidden
                     className="pointer-events-none absolute inset-0"
                     style={{
-                      background: `linear-gradient(to top, rgba(${theme.fogRgb}, ${(state.fog * 0.78).toFixed(2)}) 0%, rgba(${theme.fogRgb}, 0) 64%)`,
+                      background: `linear-gradient(to top, color-mix(in oklab, ${theme.fogBase} ${vertFogPct}%, transparent) 0%, transparent 64%)`,
                     }}
                   />
                 )}
@@ -1296,7 +1266,7 @@ export function PerspectiveStage({
                 marginLeft: `${-roomW / 2}px`,
                 marginTop: `${-roomH / 2}px`,
                 transform: "translate3d(0, 0, 0)",
-                boxShadow: `inset 0 0 0 1.5px ${theme.frameStroke}`,
+                boxShadow: `inset 0 0 0 1px ${theme.frameStroke}`,
               }}
             />
           )}
@@ -1306,7 +1276,6 @@ export function PerspectiveStage({
       {/* ── SPACE 3: MORPHABLE GRIDDED ELLIPSOID ORB (OUTSIDE & INSIDE) ── */}
       {state.space === "orb" && (
         <>
-          {/* Synchronized 3D-projected SVG wireframe guidelines + yellow focus horizon */}
           <svg
             aria-hidden
             className="pointer-events-none absolute inset-0 h-full w-full"
@@ -1317,30 +1286,29 @@ export function PerspectiveStage({
               fill="none"
               stroke={theme.gridBackStroke}
               strokeWidth={1}
-              strokeDasharray="3 3.5"
+              strokeDasharray="2.5 3.5"
             />
             <path
               ref={orbRimRef}
               fill={theme.focusFill}
               stroke={theme.focusStroke}
-              strokeWidth={1.6}
-              strokeDasharray="4 3"
+              strokeWidth={1.3}
+              strokeDasharray="3.5 3"
             />
             <path
               ref={orbFrontGridRef}
               fill="none"
               stroke={theme.gridStroke}
-              strokeWidth={1.15}
+              strokeWidth={1}
             />
             <path
               ref={orbFocusRingRef}
               fill="none"
               stroke={theme.focusStroke}
-              strokeWidth={2.2}
+              strokeWidth={1.75}
             />
           </svg>
 
-          {/* True 3D per-character tangent-plane glyphs curving directly onto the ellipsoid */}
           <div
             className="pointer-events-none absolute left-1/2 h-0 w-0"
             style={{ top: `calc(50% + ${hudOffsetY}px)`, transformStyle: "preserve-3d", zIndex: 4 }}
@@ -1355,7 +1323,7 @@ export function PerspectiveStage({
                 style={{
                   color: theme.textInk,
                   fontSize: `${orbGlyphFontSize}px`,
-                  fontWeight: 700,
+                  fontWeight: 600,
                   lineHeight: 1,
                   backfaceVisibility: state.orbView === "inside" ? "hidden" : "visible",
                 }}
@@ -1371,14 +1339,13 @@ export function PerspectiveStage({
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * FULL-PAGE STANDALONE PLAYGROUND (/title-crawl)
+ * BESPOKE SLAB TAPE-RULER SLIDER
  *
- * Breaks out of the player plate: full-viewport 3D stage, direct yellow focus
- * drag, morphable eclipse orb (outside & inside), live palette switching,
- * collapsible tactile dock, and keyboard shortcuts (Space, H, R).
+ * Matches the Slab player's red-needle tape ruler: hairline baseline, subtle
+ * graduated tick marks, crisp 2px vertical needle, and tabular-nums readout.
  * ─────────────────────────────────────────────────────────────────────────── */
 
-function SliderControl({
+function RulerSlider({
   label,
   value,
   min,
@@ -1397,30 +1364,94 @@ function SliderControl({
   onChange: (v: number) => void;
   theme: ThemeTokens;
 }) {
+  const pct = clamp(((value - min) / (max - min)) * 100, 0, 100);
+  const lastStepRef = useRef(value);
+
+  const handleChange = (next: number) => {
+    if (Math.abs(next - lastStepRef.current) >= step * 1.5) {
+      lastStepRef.current = next;
+      play("tick");
+    }
+    onChange(next);
+  };
+
   return (
-    <label className="flex flex-col gap-1.5">
-      <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider">
-        <span style={{ color: theme.uiMuted }}>{label}</span>
-        <span className="tabular-nums font-medium" style={{ color: theme.uiInk }}>
+    <label className="group flex cursor-pointer flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span
+          className="font-mono text-[9.5px] uppercase tracking-[0.09em]"
+          style={{ color: theme.consoleMuted }}
+        >
+          {label}
+        </span>
+        <span
+          className="font-mono text-[10.5px] font-medium tabular-nums"
+          style={{ color: theme.consoleInk }}
+        >
           {display}
         </span>
       </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onChange={(e) => onChange(parseFloat(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full"
-        style={{
-          background: theme.uiBorder,
-          accentColor: theme.focusStroke,
-        }}
-      />
+
+      {/* Slab-style graduated ruler with vertical needle playhead */}
+      <div className="relative flex h-5 items-center">
+        {/* Baseline hairline */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2"
+          style={{ background: theme.consoleBorder }}
+        />
+        {/* Graduated ticks */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-1/2 flex -translate-y-1/2 justify-between"
+        >
+          {Array.from({ length: 13 }, (_, i) => (
+            <span
+              key={i}
+              className="w-px"
+              style={{
+                height: i % 4 === 0 ? "7px" : "3.5px",
+                background: theme.consoleBorder,
+              }}
+            />
+          ))}
+        </div>
+        {/* Crisp vertical playhead needle (matches Slab tape playhead) */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute top-1/2 h-4 w-[1.5px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+          style={{
+            left: `${pct}%`,
+            background: theme.needleColor,
+          }}
+        >
+          <span
+            className="absolute -top-[2px] left-1/2 h-[3.5px] w-[3.5px] -translate-x-1/2 rounded-full"
+            style={{ background: theme.needleColor }}
+          />
+        </div>
+        {/* Accessible native range overlay */}
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => handleChange(parseFloat(e.target.value))}
+          className="relative z-10 h-5 w-full cursor-pointer opacity-0"
+        />
+      </div>
     </label>
   );
 }
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * FULL-PAGE STANDALONE STUDIO (/title-crawl)
+ *
+ * Styled as the Slab expanded to fill the viewport: frosted glass stage,
+ * quiet top gallery header, hairline bottom instrument tray with tape-ruler
+ * needle faders, and live Glass / Dark / Blueprint finish switching.
+ * ─────────────────────────────────────────────────────────────────────────── */
 
 export function TitleCrawlFullscreen() {
   const [state, setState] = useState<PlaygroundState>(INITIAL_STATE);
@@ -1452,7 +1483,6 @@ export function TitleCrawlFullscreen() {
     setState((prev) => ({ ...prev, space: "box", wall, focusX: fx, focusY: fy }));
   }, []);
 
-  // Keyboard shortcuts: Space (play/pause), H (hide/show HUD), R (reset)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1474,160 +1504,177 @@ export function TitleCrawlFullscreen() {
 
   const theme = THEMES[state.theme];
 
-  const pillClass =
-    "cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-opacity hover:opacity-90";
-
-  const pillStyle = (active: boolean) => ({
-    background: active ? theme.uiPillActiveBg : "transparent",
-    color: active ? theme.uiPillActiveInk : theme.uiMuted,
-    border: `1px solid ${active ? theme.uiPillActiveBg : theme.uiBorder}`,
+  const textBtn = (active: boolean) => ({
+    color: active ? theme.consoleInk : theme.consoleMuted,
+    fontWeight: active ? 500 : 400,
   });
 
   const modeCaption =
     state.space === "box"
-      ? `Box · ${state.wall} wall · drag yellow focus`
+      ? `${state.wall} wall`
       : state.space === "wrap"
-        ? "Wrap · left → back → right · drag yellow focus"
-        : `Orb · ${state.orbView} · drag to spin`;
+        ? "3-wall wrap"
+        : `orb · ${state.orbView}`;
 
   return (
     <main
       className="fixed inset-0 overflow-hidden"
-      style={{ backgroundColor: theme.stageBg, color: theme.uiInk }}
+      style={{ background: theme.stageBg, color: theme.consoleInk }}
     >
-      {/* Full-bleed 3D Stage */}
+      {/* Full-bleed 3D Glass Stage */}
       <PerspectiveStage
         state={state}
         onPatch={patch}
         fullscreen
-        hudOffsetY={showHud ? -46 : 0}
+        hudOffsetY={showHud ? -52 : 0}
         className="h-full w-full"
       />
 
-      {/* Top Floating Bar */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2 p-4 sm:p-5">
-        <div
-          className="pointer-events-auto flex items-center gap-3 rounded-xl px-3.5 py-2 backdrop-blur-md"
-          style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
-        >
+      {/* Quiet Top Gallery Header (matches the Slab site header) */}
+      <header
+        className="fixed inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 backdrop-blur-md sm:px-7"
+        style={{
+          background: theme.consoleBg,
+          borderBottom: `1px solid ${theme.consoleBorder}`,
+        }}
+      >
+        <div className="flex items-center gap-3 text-xs">
+          <Link
+            href="/"
+            className="transition-opacity hover:opacity-70"
+            style={{ color: theme.consoleMuted }}
+          >
+            ← Player
+          </Link>
+          <span aria-hidden className="h-3 w-px" style={{ background: theme.consoleBorder }} />
           <Link
             href="/c/title-crawl"
-            className="font-mono text-xs transition-opacity hover:opacity-70"
-            style={{ color: theme.uiMuted }}
+            className="font-medium tracking-tight transition-opacity hover:opacity-75"
+            style={{ color: theme.consoleInk }}
           >
-            ← Study
+            Title Crawl
           </Link>
-          <span aria-hidden className="h-3.5 w-px" style={{ background: theme.uiBorder }} />
-          <div className="flex items-center gap-2">
-            <span
-              aria-hidden
-              className="inline-block h-2 w-2 rounded-full"
-              style={{ background: theme.focusStroke }}
-            />
-            <span className="text-xs font-medium tracking-tight" style={{ color: theme.uiInk }}>
-              Perspective Playground
-            </span>
-          </div>
           <span
-            className="hidden font-mono text-[10px] uppercase tracking-wider sm:inline"
-            style={{ color: theme.uiMuted }}
+            className="hidden font-mono text-[10px] uppercase tracking-[0.08em] sm:inline"
+            style={{ color: theme.consoleMuted }}
           >
             {modeCaption}
           </span>
         </div>
 
-        <div
-          className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl p-1.5 backdrop-blur-md"
-          style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
-        >
-          {(["blueprint", "obsidian", "slate"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                play("tick");
-                patch({ theme: t });
-              }}
-              className={pillClass}
-              style={pillStyle(state.theme === t)}
-            >
-              {THEMES[t].label}
-            </button>
-          ))}
-          <span aria-hidden className="mx-0.5 h-4 w-px" style={{ background: theme.uiBorder }} />
+        <nav className="flex flex-wrap items-center gap-3.5 text-xs">
+          {/* Studio Finish */}
+          <div className="flex items-center gap-2.5">
+            {(["slab", "dark", "blueprint"] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => {
+                  play("tick");
+                  patch({ theme: t });
+                }}
+                className="cursor-pointer flex items-center gap-1.5 transition-opacity hover:opacity-80"
+                style={textBtn(state.theme === t)}
+              >
+                {state.theme === t && (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ background: theme.needleColor }}
+                  />
+                )}
+                {THEMES[t].label}
+              </button>
+            ))}
+          </div>
+
+          <span aria-hidden className="h-3 w-px" style={{ background: theme.consoleBorder }} />
+
           <button
             type="button"
             onClick={() => {
               play("press");
               patch({ showGrid: !state.showGrid });
             }}
-            className={pillClass}
-            style={pillStyle(state.showGrid)}
+            className="cursor-pointer flex items-center gap-1.5 transition-opacity hover:opacity-80"
+            style={textBtn(state.showGrid)}
           >
+            <span
+              aria-hidden
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ background: state.showGrid ? theme.consoleInk : theme.consoleBorder }}
+            />
             Grid
           </button>
+
           <button
             type="button"
             onClick={() => {
               play("press");
               patch({ showFocus: !state.showFocus });
             }}
-            className={pillClass}
-            style={{
-              background: state.showFocus ? theme.focusStroke : "transparent",
-              color: state.showFocus ? "#141416" : theme.uiMuted,
-              border: `1px solid ${state.showFocus ? theme.focusStroke : theme.uiBorder}`,
-            }}
+            className="cursor-pointer flex items-center gap-1.5 transition-opacity hover:opacity-80"
+            style={textBtn(state.showFocus)}
           >
+            <span
+              aria-hidden
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ background: state.showFocus ? theme.focusStroke : theme.consoleBorder }}
+            />
             Focus
           </button>
+
           <button
             type="button"
             onClick={() => {
               play("press");
               setState((prev) => ({ ...INITIAL_STATE, text: prev.text, theme: prev.theme }));
             }}
-            className={pillClass}
-            style={pillStyle(false)}
+            className="cursor-pointer transition-opacity hover:opacity-80"
+            style={{ color: theme.consoleMuted }}
             title="Reset view (R)"
           >
             Reset
           </button>
+
           <button
             type="button"
             onClick={() => setShowHud((v) => !v)}
-            className={pillClass}
-            style={pillStyle(!showHud)}
-            title="Toggle controls (H)"
+            className="cursor-pointer transition-opacity hover:opacity-80"
+            style={textBtn(!showHud)}
+            title="Hide or show console (H)"
           >
             {showHud ? "Hide" : "Controls"}
           </button>
-        </div>
+        </nav>
       </header>
 
-      {/* Bottom Floating Tactile Studio Dock */}
+      {/* Bottom Slab Glass Instrument Console */}
       {showHud && (
         <section
-          aria-label="Perspective controls"
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center p-3 sm:p-5"
+          aria-label="Perspective studio controls"
+          className="fixed inset-x-0 bottom-0 z-30 backdrop-blur-md"
+          style={{
+            background: theme.consoleBg,
+            borderTop: `1px solid ${theme.consoleBorder}`,
+          }}
         >
-          <div
-            className="pointer-events-auto w-full max-w-4xl space-y-3 rounded-2xl p-3.5 shadow-xl backdrop-blur-md sm:p-4"
-            style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
-          >
-            {/* Row 1: Live Text Input + Space Switcher + Contextual Mode Pills */}
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="mx-auto max-w-5xl space-y-3 px-5 py-3.5 sm:px-7 sm:py-4">
+            {/* Row 1: Hairline Copy Input + Transport + Space Switcher + Contextual Sub-mode */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div
-                className="flex min-w-[200px] flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5"
+                className="flex min-w-[200px] flex-1 items-center gap-2 rounded-md px-2.5 py-1.5"
                 style={{
-                  background: state.theme === "obsidian" ? "rgba(255,255,255,0.06)" : "rgba(20,20,22,0.05)",
-                  border: `1px solid ${theme.uiBorder}`,
+                  background: theme.inputBg,
+                  border: `1px solid ${theme.consoleBorder}`,
                 }}
               >
                 <span
                   aria-hidden
-                  className="inline-block h-2 w-2 shrink-0 rounded-full"
-                  style={{ background: theme.textInk }}
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{
+                    background: state.playing ? theme.needleColor : theme.consoleMuted,
+                  }}
                 />
                 <label htmlFor={inputId} className="sr-only">
                   Stage text
@@ -1639,30 +1686,29 @@ export function TitleCrawlFullscreen() {
                   onChange={(e) => patch({ text: e.target.value })}
                   placeholder="Type anything..."
                   maxLength={64}
-                  className="w-full bg-transparent font-mono text-xs uppercase tracking-wider outline-none"
-                  style={{ color: theme.uiInk }}
+                  className="w-full bg-transparent font-mono text-[11px] uppercase tracking-[0.08em] outline-none"
+                  style={{ color: theme.consoleInk }}
                 />
+                <button
+                  type="button"
+                  onClick={() => {
+                    play("press");
+                    patch({ playing: !state.playing });
+                  }}
+                  className="shrink-0 cursor-pointer font-mono text-[10px] uppercase tracking-wider transition-opacity hover:opacity-75"
+                  style={{ color: theme.consoleMuted }}
+                  title="Play / Pause (Space)"
+                >
+                  {state.playing ? "Pause" : "Play"}
+                </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  play("press");
-                  patch({ playing: !state.playing });
-                }}
-                className={pillClass}
-                style={pillStyle(!state.playing)}
-                title="Play / Pause (Space)"
-              >
-                {state.playing ? "Pause" : "Play"}
-              </button>
-
               {/* Space Selector */}
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {(
                   [
                     ["box", "Box"],
-                    ["wrap", "3-Wall Wrap"],
+                    ["wrap", "Wrap"],
                     ["orb", "Orb"],
                   ] as const
                 ).map(([id, label]) => (
@@ -1670,21 +1716,39 @@ export function TitleCrawlFullscreen() {
                     key={id}
                     type="button"
                     onClick={() => selectSpace(id)}
-                    className={pillClass}
-                    style={pillStyle(state.space === id)}
+                    className="cursor-pointer flex items-center gap-1.5 rounded-[6px] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-[0.07em] transition-transform active:translate-y-px"
+                    style={{
+                      backgroundImage: theme.keyFace,
+                      boxShadow: theme.keyShadow,
+                      color: theme.consoleInk,
+                    }}
                   >
+                    <span
+                      aria-hidden
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{
+                        background:
+                          state.space === id ? theme.focusStroke : theme.consoleBorder,
+                      }}
+                    />
                     {label}
                   </button>
                 ))}
               </div>
             </div>
 
-            {/* Contextual Sub-Bar: Wall Face OR Orb Outside/Inside + Morph Presets + Tab Switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-y py-2" style={{ borderColor: theme.uiBorder }}>
-              <div className="flex flex-wrap items-center gap-1.5">
+            {/* Row 2: Contextual Wall / Orb Morph Controls + Bank Selector */}
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 border-y py-2 text-[11px]"
+              style={{ borderColor: theme.consoleBorder }}
+            >
+              <div className="flex flex-wrap items-center gap-3">
                 {state.space === "box" && (
                   <>
-                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                    <span
+                      className="font-mono text-[9.5px] uppercase tracking-[0.1em]"
+                      style={{ color: theme.consoleMuted }}
+                    >
                       Wall
                     </span>
                     {(
@@ -1700,9 +1764,16 @@ export function TitleCrawlFullscreen() {
                         key={id}
                         type="button"
                         onClick={() => selectWall(id)}
-                        className={pillClass}
-                        style={pillStyle(state.wall === id)}
+                        className="cursor-pointer flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-80"
+                        style={textBtn(state.wall === id)}
                       >
+                        {state.wall === id && (
+                          <span
+                            aria-hidden
+                            className="h-1 w-1 rounded-full"
+                            style={{ background: theme.focusStroke }}
+                          />
+                        )}
                         {label}
                       </button>
                     ))}
@@ -1710,14 +1781,20 @@ export function TitleCrawlFullscreen() {
                 )}
 
                 {state.space === "wrap" && (
-                  <span className="font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
-                    Continuous 3-wall belt · Left wall → 90° yellow focus back wall → Right wall
+                  <span
+                    className="font-mono text-[10px] uppercase tracking-[0.07em]"
+                    style={{ color: theme.consoleMuted }}
+                  >
+                    Continuous 3-wall belt · drag anywhere to shift optical focus
                   </span>
                 )}
 
                 {state.space === "orb" && (
                   <>
-                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                    <span
+                      className="font-mono text-[9.5px] uppercase tracking-[0.1em]"
+                      style={{ color: theme.consoleMuted }}
+                    >
                       View
                     </span>
                     {(["outside", "inside"] as const).map((v) => (
@@ -1728,14 +1805,24 @@ export function TitleCrawlFullscreen() {
                           play("press");
                           patch({ orbView: v });
                         }}
-                        className={pillClass}
-                        style={pillStyle(state.orbView === v)}
+                        className="cursor-pointer flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-80"
+                        style={textBtn(state.orbView === v)}
                       >
+                        {state.orbView === v && (
+                          <span
+                            aria-hidden
+                            className="h-1 w-1 rounded-full"
+                            style={{ background: theme.focusStroke }}
+                          />
+                        )}
                         {v}
                       </button>
                     ))}
-                    <span aria-hidden className="mx-1 h-4 w-px" style={{ background: theme.uiBorder }} />
-                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                    <span aria-hidden className="h-3 w-px" style={{ background: theme.consoleBorder }} />
+                    <span
+                      className="font-mono text-[9.5px] uppercase tracking-[0.1em]"
+                      style={{ color: theme.consoleMuted }}
+                    >
                       Morph
                     </span>
                     {ORB_PRESETS.map((p) => {
@@ -1750,9 +1837,16 @@ export function TitleCrawlFullscreen() {
                             play("tick");
                             patch({ ellipseX: p.ellipseX, ellipseY: p.ellipseY });
                           }}
-                          className={pillClass}
-                          style={pillStyle(active)}
+                          className="cursor-pointer flex items-center gap-1.5 font-mono text-[10.5px] uppercase tracking-wider transition-opacity hover:opacity-80"
+                          style={textBtn(active)}
                         >
+                          {active && (
+                            <span
+                              aria-hidden
+                              className="h-1 w-1 rounded-full"
+                              style={{ background: theme.needleColor }}
+                            />
+                          )}
                           {p.label}
                         </button>
                       );
@@ -1761,17 +1855,17 @@ export function TitleCrawlFullscreen() {
                 )}
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em]">
                 <button
                   type="button"
                   onClick={() => {
                     play("tick");
                     setDockTab("space");
                   }}
-                  className={pillClass}
-                  style={pillStyle(dockTab === "space")}
+                  className="cursor-pointer transition-opacity hover:opacity-80"
+                  style={textBtn(dockTab === "space")}
                 >
-                  Space &amp; Morph
+                  01 Space
                 </button>
                 <button
                   type="button"
@@ -1779,18 +1873,18 @@ export function TitleCrawlFullscreen() {
                     play("tick");
                     setDockTab("type");
                   }}
-                  className={pillClass}
-                  style={pillStyle(dockTab === "type")}
+                  className="cursor-pointer transition-opacity hover:opacity-80"
+                  style={textBtn(dockTab === "type")}
                 >
-                  Type &amp; Motion
+                  02 Type
                 </button>
               </div>
             </div>
 
-            {/* Row 2: Live Parameter Sliders */}
+            {/* Row 3: Slab Tape-Ruler Needle Sliders */}
             {dockTab === "space" ? (
-              <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-5">
-                <SliderControl
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-5">
+                <RulerSlider
                   label="Depth"
                   value={state.depth}
                   min={0.45}
@@ -1800,7 +1894,7 @@ export function TitleCrawlFullscreen() {
                   onChange={(depth) => patch({ depth })}
                   theme={theme}
                 />
-                <SliderControl
+                <RulerSlider
                   label="Lens"
                   value={state.lens}
                   min={0.48}
@@ -1812,7 +1906,7 @@ export function TitleCrawlFullscreen() {
                 />
                 {state.space === "orb" ? (
                   <>
-                    <SliderControl
+                    <RulerSlider
                       label="Ellipse X"
                       value={state.ellipseX}
                       min={0.45}
@@ -1822,7 +1916,7 @@ export function TitleCrawlFullscreen() {
                       onChange={(ellipseX) => patch({ ellipseX })}
                       theme={theme}
                     />
-                    <SliderControl
+                    <RulerSlider
                       label="Ellipse Y"
                       value={state.ellipseY}
                       min={0.35}
@@ -1835,7 +1929,7 @@ export function TitleCrawlFullscreen() {
                   </>
                 ) : (
                   <>
-                    <SliderControl
+                    <RulerSlider
                       label="Pan"
                       value={state.pan}
                       min={-35}
@@ -1845,7 +1939,7 @@ export function TitleCrawlFullscreen() {
                       onChange={(pan) => patch({ pan })}
                       theme={theme}
                     />
-                    <SliderControl
+                    <RulerSlider
                       label="Tilt"
                       value={state.tilt}
                       min={-30}
@@ -1857,7 +1951,7 @@ export function TitleCrawlFullscreen() {
                     />
                   </>
                 )}
-                <SliderControl
+                <RulerSlider
                   label="Grid"
                   value={state.gridDivs}
                   min={2}
@@ -1869,8 +1963,8 @@ export function TitleCrawlFullscreen() {
                 />
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-5">
-                <SliderControl
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2.5 sm:grid-cols-5">
+                <RulerSlider
                   label="Speed"
                   value={state.speed}
                   min={-2.2}
@@ -1884,7 +1978,7 @@ export function TitleCrawlFullscreen() {
                   onChange={(speed) => patch({ speed })}
                   theme={theme}
                 />
-                <SliderControl
+                <RulerSlider
                   label="Size"
                   value={state.size}
                   min={0.55}
@@ -1894,7 +1988,7 @@ export function TitleCrawlFullscreen() {
                   onChange={(size) => patch({ size })}
                   theme={theme}
                 />
-                <SliderControl
+                <RulerSlider
                   label="Tracking"
                   value={state.track}
                   min={-0.04}
@@ -1904,7 +1998,7 @@ export function TitleCrawlFullscreen() {
                   onChange={(track) => patch({ track })}
                   theme={theme}
                 />
-                <SliderControl
+                <RulerSlider
                   label="Bands"
                   value={state.bands}
                   min={1}
@@ -1914,7 +2008,7 @@ export function TitleCrawlFullscreen() {
                   onChange={(bands) => patch({ bands })}
                   theme={theme}
                 />
-                <SliderControl
+                <RulerSlider
                   label="Depth Fog"
                   value={state.fog}
                   min={0}
@@ -1934,20 +2028,42 @@ export function TitleCrawlFullscreen() {
 }
 
 /* ───────────────────────────────────────────────────────────────────────────
- * COMPACT STUDY VIEW (Rendered inside Slab Player & /c/title-crawl)
+ * COMPACT STUDY & SLAB-NATIVE DISPLAY (Rendered on / Slab Player & /c/title-crawl)
  *
- * Keeps the study plate clean, passes anatomy/fit checks, shares the exact
- * same 3D PerspectiveStage engine (gridded chamber, yellow focus, wall text,
- * morphable orb), and links directly to the full-page studio at /title-crawl.
+ * Inside the Slab player (player: variant):
+ *   - Plate, bezel, and knob deck dissolve cleanly so the 3D gridded chamber
+ *     and morphable orb float directly across the entire frosted Slab glass
+ *     just like Visualizer — with one whisper-quiet hairline control bar
+ *     along the bottom and full sync with the Slab's hardware Play/Pause dial.
+ *
+ * Outside the Slab player (/c/title-crawl & Anatomy):
+ *   - Machined aluminum plate, recessed bezel, live text LCD, space/bank keys,
+ *     and four real knurled motorized Knob controls.
  * ─────────────────────────────────────────────────────────────────────────── */
 
 export default function TitleCrawlDemo() {
   const [state, setState] = useState<PlaygroundState>(INITIAL_STATE);
   const [bank, setBank] = useState<"space" | "type">("space");
+  const rootRef = useRef<HTMLDivElement>(null);
   const inputId = useId();
+  const slabInputId = useId();
 
   const patch = useCallback((p: Partial<PlaygroundState>) => {
     setState((prev) => ({ ...prev, ...p }));
+  }, []);
+
+  // Follow the Slab player's central Play / Pause hardware dial seamlessly
+  useEffect(() => {
+    const root = rootRef.current;
+    const host = root?.closest("[data-transport]");
+    if (!host) return;
+    const sync = () => {
+      const tr = hostTransport(root);
+      setState((prev) => ({ ...prev, playing: tr !== "pause" && tr !== "stop" }));
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(host, { attributes: true, attributeFilter: ["data-transport"] });
+    return () => observer.disconnect();
   }, []);
 
   const selectSpace = (space: SpaceMode) => {
@@ -1962,220 +2078,308 @@ export default function TitleCrawlDemo() {
 
   return (
     <div
-      data-part="plate"
-      className="relative mx-auto w-full max-w-[490px] rounded-[16px] bg-[image:var(--device-body)] p-2.5 shadow-[var(--device-body-edge)] sm:p-3"
+      ref={rootRef}
+      className="@container mx-auto w-full max-w-[490px] select-none player:absolute player:inset-5 player:flex player:w-auto player:max-w-none player:flex-col"
     >
-      <div className="device-grain pointer-events-none absolute inset-0 rounded-[inherit]" />
-
-      {/* 3D Perspective Chamber / Morphable Orb Stage */}
       <div
-        data-part="bezel"
-        className="relative overflow-hidden rounded-[10px] bg-[var(--device-rim)] p-1 shadow-[var(--device-rim-edge)]"
+        data-part="plate"
+        className="relative flex w-full flex-col rounded-[16px] bg-[image:var(--device-body)] p-2.5 shadow-[var(--device-body-edge)] sm:p-3 player:h-full player:flex-1 player:p-0"
       >
-        <div
-          data-part="screen"
-          className="relative h-[132px] w-full overflow-hidden rounded-[7px] sm:h-[140px]"
-        >
-          <PerspectiveStage state={state} onPatch={patch} className="h-full w-full" />
-        </div>
-        <div
-          data-part="glass"
-          aria-hidden
-          className="pointer-events-none absolute inset-1 rounded-[7px] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
-        />
-      </div>
+        <div className="device-grain pointer-events-none absolute inset-0 rounded-[inherit]" />
 
-      {/* Live Text LCD + Space / Bank / Full-Page Keys (one tight row) */}
-      <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1">
+        {/* 3D Perspective Chamber / Morphable Orb Stage */}
         <div
-          data-part="lcd"
-          className="flex min-w-[110px] flex-1 items-center gap-1.5 rounded-[6px] bg-[image:var(--device-lcd)] px-2 py-1 shadow-[var(--device-lcd-edge)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-[var(--focus)]"
+          data-part="bezel"
+          className="relative overflow-hidden rounded-[10px] bg-[var(--device-rim)] p-1 shadow-[var(--device-rim-edge)] player:flex player:min-h-0 player:flex-1 player:flex-col player:rounded-none player:p-0"
         >
-          <span
-            data-part="light"
+          <div
+            data-part="screen"
+            className="relative h-[132px] w-full overflow-hidden rounded-[7px] bg-[var(--device-pane-panel)] sm:h-[140px] player:h-auto player:min-h-0 player:flex-1 player:rounded-none player:bg-transparent"
+          >
+            <PerspectiveStage
+              state={state}
+              onPatch={patch}
+              transparentBg
+              className="h-full w-full"
+            />
+          </div>
+          <div
+            data-part="glass"
             aria-hidden
-            className="h-1.5 w-1.5 shrink-0 rounded-full"
-            style={{
-              backgroundColor: state.playing ? "var(--device-rec)" : "var(--device-meter-off)",
-            }}
-          />
-          <label htmlFor={inputId} className="sr-only">
-            Crawl text
-          </label>
-          <input
-            id={inputId}
-            data-quiet
-            type="text"
-            value={state.text}
-            onChange={(e) => patch({ text: e.target.value })}
-            maxLength={56}
-            className="w-full bg-transparent font-mono text-[10px] uppercase tracking-wider text-[var(--device-lcd-ink)] outline-none placeholder:opacity-40"
-            placeholder="TYPE TEXT"
+            className="pointer-events-none absolute inset-1 rounded-[7px] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] player:hidden"
           />
         </div>
 
-        {(
-          [
-            ["box", "Box"],
-            ["wrap", "Wrap"],
-            ["orb", "Orb"],
-          ] as const
-        ).map(([id, label]) => (
+        {/* SLAB-ONLY WHISPER-QUIET GLASS STRIP (sits seamlessly above the Slab's red tape ruler) */}
+        <div className="hidden items-center justify-between gap-3 pt-2.5 text-ink player:flex">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <span
+              aria-hidden
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: state.playing ? "var(--device-rec)" : "var(--device-meter-off)",
+              }}
+            />
+            <label htmlFor={slabInputId} className="sr-only">
+              Crawl text
+            </label>
+            <input
+              id={slabInputId}
+              data-quiet
+              type="text"
+              value={state.text}
+              onChange={(e) => patch({ text: e.target.value })}
+              maxLength={56}
+              placeholder="TYPE TEXT"
+              className="w-full max-w-[260px] truncate bg-transparent font-mono text-[10.5px] uppercase tracking-[0.09em] text-ink/70 outline-none transition-colors focus:text-ink"
+            />
+          </div>
+
+          <div className="flex shrink-0 items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em]">
+            {(
+              [
+                ["box", "Box"],
+                ["wrap", "Wrap"],
+                ["orb", "Orb"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => selectSpace(id)}
+                aria-pressed={state.space === id}
+                className={`cursor-pointer flex items-center gap-1.5 transition-colors ${
+                  state.space === id ? "text-ink" : "text-ink/40 hover:text-ink/75"
+                }`}
+              >
+                {state.space === id && (
+                  <span
+                    aria-hidden
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: "#d99b06" }}
+                  />
+                )}
+                {label}
+              </button>
+            ))}
+
+            {state.space === "orb" && (
+              <button
+                type="button"
+                onClick={() => {
+                  play("press");
+                  patch({ orbView: state.orbView === "outside" ? "inside" : "outside" });
+                }}
+                className="cursor-pointer text-ink/55 transition-colors hover:text-ink"
+              >
+                {state.orbView === "outside" ? "Inside" : "Outside"}
+              </button>
+            )}
+
+            <span aria-hidden className="h-2.5 w-px bg-(--line-strong)" />
+
+            <Link
+              href="/title-crawl"
+              className="text-ink/55 transition-colors hover:text-ink"
+              title="Open full-page Perspective Studio"
+            >
+              Studio ↗
+            </Link>
+          </div>
+        </div>
+
+        {/* DETAIL-PAGE HARDWARE DECK (hidden inside Slab player so the glass breathes edge-to-edge) */}
+        <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1 player:hidden">
+          <div
+            data-part="lcd"
+            className="flex min-w-[110px] flex-1 items-center gap-1.5 rounded-[6px] bg-[image:var(--device-lcd)] px-2 py-1 shadow-[var(--device-lcd-edge)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-[var(--focus)]"
+          >
+            <span
+              data-part="light"
+              aria-hidden
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: state.playing ? "var(--device-rec)" : "var(--device-meter-off)",
+              }}
+            />
+            <label htmlFor={inputId} className="sr-only">
+              Crawl text
+            </label>
+            <input
+              id={inputId}
+              data-quiet
+              type="text"
+              value={state.text}
+              onChange={(e) => patch({ text: e.target.value })}
+              maxLength={56}
+              className="w-full bg-transparent font-mono text-[10px] uppercase tracking-wider text-[var(--device-lcd-ink)] outline-none placeholder:opacity-40"
+              placeholder="TYPE TEXT"
+            />
+          </div>
+
+          {(
+            [
+              ["box", "Box"],
+              ["wrap", "Wrap"],
+              ["orb", "Orb"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              data-part="key"
+              type="button"
+              onClick={() => selectSpace(id)}
+              aria-pressed={state.space === id}
+              className="cursor-pointer rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+            >
+              <span className="flex items-center gap-1">
+                <span
+                  data-part="light"
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor:
+                      state.space === id ? "var(--device-hold)" : "var(--device-meter-off)",
+                  }}
+                />
+                {label}
+              </span>
+            </button>
+          ))}
+
           <button
-            key={id}
             data-part="key"
             type="button"
-            onClick={() => selectSpace(id)}
-            aria-pressed={state.space === id}
+            onClick={() => {
+              play("press");
+              setBank((b) => (b === "space" ? "type" : "space"));
+            }}
             className="cursor-pointer rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+            title="Switch knob bank between Space & Type"
           >
-            <span className="flex items-center gap-1">
-              <span
-                data-part="light"
-                aria-hidden
-                className="h-1.5 w-1.5 rounded-full"
-                style={{
-                  backgroundColor:
-                    state.space === id ? "var(--device-hold)" : "var(--device-meter-off)",
-                }}
-              />
-              {label}
-            </span>
+            {bank === "space" ? "Type" : "Space"}
           </button>
-        ))}
 
-        <button
-          data-part="key"
-          type="button"
-          onClick={() => {
-            play("press");
-            setBank((b) => (b === "space" ? "type" : "space"));
-          }}
-          className="cursor-pointer rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
-          title="Switch knob bank between Space & Type"
-        >
-          {bank === "space" ? "Type" : "Space"}
-        </button>
+          <Link
+            href="/title-crawl"
+            data-part="key"
+            className="rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+            title="Open full-page studio"
+          >
+            Studio ↗
+          </Link>
+        </div>
 
-        <Link
-          href="/title-crawl"
-          data-part="key"
-          className="rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
-          title="Open full-page playground"
-        >
-          Full ↗
-        </Link>
-      </div>
-
-      {/* 4 Motorized Knobs (automatically spring-motor when switching banks!) */}
-      <div className="relative z-10 mt-2 grid grid-cols-4 gap-1.5">
-        {bank === "space" ? (
-          <>
-            <Knob
-              label="Depth"
-              value={state.depth}
-              min={0.45}
-              max={2.8}
-              detents={24}
-              format={(v) => `${v.toFixed(1)}×`}
-              onChange={(depth) => patch({ depth: Number(depth.toFixed(2)) })}
-            />
-            <Knob
-              label="Lens"
-              value={state.lens}
-              min={0.48}
-              max={2.2}
-              detents={24}
-              format={(v) => `${Math.round(v * 35)}mm`}
-              onChange={(lens) => patch({ lens: Number(lens.toFixed(2)) })}
-            />
-            {state.space === "orb" ? (
-              <>
-                <Knob
-                  label="Morph X"
-                  value={state.ellipseX}
-                  min={0.45}
-                  max={1.85}
-                  detents={24}
-                  format={(v) => `${v.toFixed(2)}×`}
-                  onChange={(ellipseX) => patch({ ellipseX: Number(ellipseX.toFixed(2)) })}
-                />
-                <Knob
-                  label="Morph Y"
-                  value={state.ellipseY}
-                  min={0.35}
-                  max={1.45}
-                  detents={24}
-                  format={(v) => `${v.toFixed(2)}×`}
-                  onChange={(ellipseY) => patch({ ellipseY: Number(ellipseY.toFixed(2)) })}
-                />
-              </>
-            ) : (
-              <>
-                <Knob
-                  label="Pan"
-                  value={state.pan}
-                  min={-35}
-                  max={35}
-                  detents={24}
-                  bipolar
-                  format={(v) => `${Math.round(v)}°`}
-                  onChange={(pan) => patch({ pan: Math.round(pan) })}
-                />
-                <Knob
-                  label="Tilt"
-                  value={state.tilt}
-                  min={-30}
-                  max={30}
-                  detents={24}
-                  bipolar
-                  format={(v) => `${Math.round(v)}°`}
-                  onChange={(tilt) => patch({ tilt: Math.round(tilt) })}
-                />
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            <Knob
-              label="Size"
-              value={state.size}
-              min={0.55}
-              max={1.65}
-              detents={24}
-              format={(v) => `${Math.round(v * 100)}%`}
-              onChange={(size) => patch({ size: Number(size.toFixed(2)) })}
-            />
-            <Knob
-              label="Speed"
-              value={state.speed}
-              min={-2.0}
-              max={3.0}
-              detents={24}
-              bipolar
-              format={(v) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}×`}
-              onChange={(speed) => patch({ speed: Number(speed.toFixed(2)) })}
-            />
-            <Knob
-              label="Track"
-              value={state.track}
-              min={-0.04}
-              max={0.26}
-              detents={20}
-              format={(v) => `${v.toFixed(2)}`}
-              onChange={(track) => patch({ track: Number(track.toFixed(2)) })}
-            />
-            <Knob
-              label="Fog"
-              value={state.fog}
-              min={0}
-              max={1}
-              detents={20}
-              format={(v) => `${Math.round(v * 100)}%`}
-              onChange={(fog) => patch({ fog: Number(fog.toFixed(2)) })}
-            />
-          </>
-        )}
+        {/* 4 Motorized Knobs (detail page & anatomy) */}
+        <div className="relative z-10 mt-2 grid grid-cols-4 gap-1.5 player:hidden">
+          {bank === "space" ? (
+            <>
+              <Knob
+                label="Depth"
+                value={state.depth}
+                min={0.45}
+                max={2.8}
+                detents={24}
+                format={(v) => `${v.toFixed(1)}×`}
+                onChange={(depth) => patch({ depth: Number(depth.toFixed(2)) })}
+              />
+              <Knob
+                label="Lens"
+                value={state.lens}
+                min={0.48}
+                max={2.2}
+                detents={24}
+                format={(v) => `${Math.round(v * 35)}mm`}
+                onChange={(lens) => patch({ lens: Number(lens.toFixed(2)) })}
+              />
+              {state.space === "orb" ? (
+                <>
+                  <Knob
+                    label="Morph X"
+                    value={state.ellipseX}
+                    min={0.45}
+                    max={1.85}
+                    detents={24}
+                    format={(v) => `${v.toFixed(2)}×`}
+                    onChange={(ellipseX) => patch({ ellipseX: Number(ellipseX.toFixed(2)) })}
+                  />
+                  <Knob
+                    label="Morph Y"
+                    value={state.ellipseY}
+                    min={0.35}
+                    max={1.45}
+                    detents={24}
+                    format={(v) => `${v.toFixed(2)}×`}
+                    onChange={(ellipseY) => patch({ ellipseY: Number(ellipseY.toFixed(2)) })}
+                  />
+                </>
+              ) : (
+                <>
+                  <Knob
+                    label="Pan"
+                    value={state.pan}
+                    min={-35}
+                    max={35}
+                    detents={24}
+                    bipolar
+                    format={(v) => `${Math.round(v)}°`}
+                    onChange={(pan) => patch({ pan: Math.round(pan) })}
+                  />
+                  <Knob
+                    label="Tilt"
+                    value={state.tilt}
+                    min={-30}
+                    max={30}
+                    detents={24}
+                    bipolar
+                    format={(v) => `${Math.round(v)}°`}
+                    onChange={(tilt) => patch({ tilt: Math.round(tilt) })}
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <Knob
+                label="Size"
+                value={state.size}
+                min={0.55}
+                max={1.65}
+                detents={24}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(size) => patch({ size: Number(size.toFixed(2)) })}
+              />
+              <Knob
+                label="Speed"
+                value={state.speed}
+                min={-2.0}
+                max={3.0}
+                detents={24}
+                bipolar
+                format={(v) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}×`}
+                onChange={(speed) => patch({ speed: Number(speed.toFixed(2)) })}
+              />
+              <Knob
+                label="Track"
+                value={state.track}
+                min={-0.04}
+                max={0.26}
+                detents={20}
+                format={(v) => `${v.toFixed(2)}`}
+                onChange={(track) => patch({ track: Number(track.toFixed(2)) })}
+              />
+              <Knob
+                label="Fog"
+                value={state.fog}
+                min={0}
+                max={1}
+                detents={20}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(fog) => patch({ fog: Number(fog.toFixed(2)) })}
+              />
+            </>
+          )}
+        </div>
       </div>
     </div>
   );
