@@ -7,11 +7,11 @@ import { parts, type PartInfo } from "@/components/anatomy/parts";
  */
 export const anatomy: Record<string, Partial<Record<string, Partial<PartInfo>>>> = {
   "title-crawl": {
-    screen: { note: "An anamorphic 2.35:1 CSS 3D stage driven by the four knobs' springs and a draggable vanishing-point crosshair inside a clipped leaf." },
-    glass: { note: "A sheen over the stage and its recessed edge, where the light catches the glass." },
-    cap: { note: "Knurled caps for Depth, Tilt, Turn and Roll, turning by conic gradients from var(--a) so they lift cleanly in 3D." },
+    screen: { note: "A real CSS preserve-3d gridded chamber (draggable yellow focal back wall + receding walls) and a morphable wireframe orb/eclipse whose glyphs curve tangentially via per-character matrix3d." },
+    glass: { note: "A sheen over the 3D stage and its recessed edge." },
+    cap: { note: "Knurled caps for two paged banks (Space & Morph / Type & Motion), motoring smoothly when banks switch." },
     lcd: { note: "Black glass for the live text input and each knob's spring-driven readout." },
-    light: { tokens: ["--device-meter-off", "--device-meter-on"], note: "Fifteen strokes round each knob collar, plus the active preset key's top light." },
+    light: { tokens: ["--device-meter-off", "--device-meter-on", "--device-hold", "--device-rec"], note: "Fifteen strokes round each knob collar, playback indicator on the LCD, and active space key light." },
   },
   spool: {
     screen: { tokens: ["--device-window"], note: "A roll of frames in raw WebGL2 over smoked glass. Spooling fast, the strip bends in an even arc, narrow through the middle and wide at the ends, as if round a drum." },

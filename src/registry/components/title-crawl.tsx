@@ -1,1194 +1,2181 @@
 "use client";
 
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type PointerEvent,
-} from "react";
-import { createSpring, focusQuietly, springs, type Spring } from "@/design-system";
-import { hostTransport, play } from "@/lib/sound";
+import Link from "next/link";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { play } from "@/lib/sound";
+import { Knob } from "@/registry/components/knob";
 
-/*
- * A perspective playground on a field-recorder plate: an anamorphic 2.35:1
- * stage over a black-glass text LCD, three scene presets and four motorized
- * rotary knobs for Depth (focal length), Tilt (pitch), Turn (yaw) and Roll.
+/* ───────────────────────────────────────────────────────────────────────────
+ * Perspective Chamber & Morphable Ellipsoid Orb Engine
  *
- * Dragging directly on the stage pulls the vanishing point (perspective-origin)
- * anywhere across the frame under a fine optical crosshair so you can feel how
- * moving the horizon warps perception in real time. Turning the knobs bends
- * the lens from a dramatic 14 mm wide-angle wedge to a flat 68 mm telephoto
- * and rotates the text plane freely across all three axes (±72° pitch and yaw,
- * ±45° roll). Scrolling over the screen zooms the Depth knob in lockstep.
- *
- * Pressing a preset (Wedge, Crawl, Drift) motors all four knobs into position
- * on gentle springs with a 70 ms stagger, clicking through every detent they
- * pass while the vanishing point glides across the glass. A hand on any knob,
- * on the vanishing point or in the text LCD takes over immediately and stops
- * the automatic demo for good. Every frame writes transforms, opacities and
- * knob angles straight to the DOM with zero React re-renders.
- */
+ * Three spatial playgrounds sharing one live 3D projection model:
+ *   1. Box  — looking inside a gridded 1-point/2-point perspective room with
+ *             a draggable yellow focal back wall; letters lie directly on the
+ *             real 3D receding walls (Right, Floor, Left, Ceiling, or Tunnel).
+ *   2. Wrap — one seamless stream entering huge on the Left wall, folding 90°
+ *             across the tiny yellow focal Back wall, and expanding huge back
+ *             out the Right wall.
+ *   3. Orb  — a gridded wireframe sphere that morphs continuously into an
+ *             eclipse / ellipsoid / tall ovoid / disk; letters curve directly
+ *             onto the surface via per-glyph orthonormal tangent matrix3d,
+ *             in either Outside (convex) or Inside (concave dome) view.
+ * ─────────────────────────────────────────────────────────────────────────── */
 
-export type CrawlPreset = "wedge" | "crawl" | "drift";
+export type SpaceMode = "box" | "wrap" | "orb";
+export type WallFace = "right" | "floor" | "left" | "ceiling" | "tunnel";
+export type OrbView = "outside" | "inside";
+export type StudioTheme = "blueprint" | "obsidian" | "slate";
 
-export type PerspectiveValues = {
-  /** Perspective distance in em (6 em ≈ 14 mm extreme wide-angle to 28 em ≈ 68 mm flat). */
-  depth: number;
-  /** RotateX in degrees (+ leans the top away like an opening crawl; − looms overhead). */
-  tilt: number;
-  /** RotateY in degrees (− looms huge on the right like a wedge; + looms on the left). */
-  turn: number;
-  /** RotateZ in degrees (+ slopes the baseline down-right). */
-  roll: number;
-  /** Vanishing point X in percent (10–90). */
-  ox: number;
-  /** Vanishing point Y in percent (10–90). */
-  oy: number;
-};
-
-type SlotFrame = {
-  x: number; // em
-  y: number; // em
-  z: number; // em
-  scale: number;
-  opacity: number;
-};
-
-type KnobParam = "depth" | "tilt" | "turn" | "roll";
-
-type KnobSpec = {
-  key: KnobParam;
-  label: string;
-  min: number;
-  max: number;
-  detents: number;
-  bipolar?: boolean;
-  home: number;
-  format: (v: number) => string;
-};
-
-const KNOBS: KnobSpec[] = [
-  { key: "depth", label: "Depth", min: 6, max: 28, detents: 22, home: 10, format: (v) => `${Math.round(v * 2.4)} mm` },
-  {
-    key: "tilt",
-    label: "Tilt",
-    min: -72,
-    max: 72,
-    detents: 24,
-    bipolar: true,
-    home: 0,
-    format: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v))}°`,
-  },
-  {
-    key: "turn",
-    label: "Turn",
-    min: -72,
-    max: 72,
-    detents: 24,
-    bipolar: true,
-    home: 0,
-    format: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v))}°`,
-  },
-  {
-    key: "roll",
-    label: "Roll",
-    min: -45,
-    max: 45,
-    detents: 18,
-    bipolar: true,
-    home: 0,
-    format: (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(Math.round(v))}°`,
-  },
-];
-
-const PRESETS: { id: CrawlPreset; label: string; values: PerspectiveValues }[] = [
-  { id: "wedge", label: "Wedge", values: { depth: 10, tilt: 0, turn: -54, roll: 15, ox: 34, oy: 34 } },
-  { id: "crawl", label: "Crawl", values: { depth: 10, tilt: 66, turn: 0, roll: 0, ox: 50, oy: 24 } },
-  { id: "drift", label: "Drift", values: { depth: 15, tilt: 12, turn: 42, roll: 25, ox: 50, oy: 48 } },
-];
-
-const PRESET_MAP: Record<CrawlPreset, PerspectiveValues> = {
-  wedge: PRESETS[0].values,
-  crawl: PRESETS[1].values,
-  drift: PRESETS[2].values,
-};
-
-const SLOTS = 5;
-const MORPH_S = 0.45; // s to blend slot trajectories between presets
-const SWEEP = 270; // deg sweep of each rotary knob
-const SEGMENTS = 15; // LED arc segments round each collar
-const PX_PER_DETENT = 6;
-const VP_MIN = 10; // % clamp for vanishing-point drag
-const VP_MAX = 90;
-const VP_TICK = 8; // % of vanishing-point travel per tick
-const STAGGER_MS = 70; // ms between knobs joining a preset recall
-const CYCLE_MS = 3500; // ms per preset while untouched
-const DEFAULT_TEXT = "we are outside right now";
-
-const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(" ");
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const fract = (v: number) => ((v % 1) + 1) % 1;
-const smoothstep = (e0: number, e1: number, x: number) => {
-  const t = clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-};
-const detentPitch = () => 0.96 + Math.random() * 0.08;
-
-/** Fifteen short radial ticks round a knob collar from −135° to +135°, rounded to two decimals for SSR. */
-const ARC_SEGMENTS = Array.from({ length: SEGMENTS }, (_, i) => {
-  const a = ((-SWEEP / 2 + (i * SWEEP) / (SEGMENTS - 1) - 90) * Math.PI) / 180;
-  const p = (r: number) => `${(50 + r * Math.cos(a)).toFixed(2)} ${(50 + r * Math.sin(a)).toFixed(2)}`;
-  return `M${p(42.5)}L${p(47.5)}`;
-});
-
-function indexOf(v: number, min: number, max: number, detents: number) {
-  const f = (v - min) / (max - min);
-  return Math.round(clamp(f, 0, 1) * detents);
-}
-
-function valueAt(i: number, min: number, max: number, detents: number) {
-  const v = min + ((max - min) * i) / detents;
-  return Math.round(v * 100) / 100;
-}
-
-/**
- * Computes one text slot's 3D pose in em and its depth opacity for a given
- * preset path and phase (in seconds). Slots rasterize at 4.2 em and scale down
- * here so giant foreground letters stay crisp under wide-angle magnification.
- */
-function slotAt(preset: CrawlPreset, index: number, phase: number, lineEm: number): SlotFrame {
-  if (preset === "wedge") {
-    if (index > 1) return { x: -12, y: 0.4, z: -12, scale: 0.56, opacity: 0 };
-    const u = fract(0.5 + index * 0.5 + phase * 0.075);
-    const x = lerp(-15, 11, u);
-    const fadeIn = smoothstep(0.08, 0.28, u);
-    const fadeOut = 1 - smoothstep(0.72, 0.94, u);
-    return { x, y: 0.4, z: 0, scale: 0.59, opacity: fadeIn * fadeOut };
-  }
-
-  if (preset === "crawl") {
-    const stride = Math.max(4.4, lineEm * 0.65 + 1.8);
-    const span = stride * SLOTS;
-    const u = fract(0.32 + index / SLOTS + phase * 0.07);
-    const y = lerp(span * 0.36, -span * 0.64, u);
-    const fadeIn = smoothstep(0.0, 0.14, u);
-    const fadeOut = 1 - smoothstep(0.56, 0.98, u);
-    return { x: 0, y, z: -1.8, scale: 0.49, opacity: fadeIn * fadeOut };
-  }
-
-  // Drift: single sculptural oblique line with generous negative space.
-  if (index > 1) return { x: 0, y: 0, z: -12, scale: 0.36, opacity: 0 };
-  const u = fract(0.5 + index * 0.5 + phase * 0.078);
-  const x = lerp(-16, 16, u);
-  const y = lerp(-1.1, 1.1, u);
-  const fadeIn = smoothstep(0.14, 0.32, u);
-  const fadeOut = 1 - smoothstep(0.68, 0.86, u);
-  return { x, y, z: -1.5, scale: 0.38, opacity: fadeIn * fadeOut };
-}
-
-/* --- Compact motorized rotary knob ---------------------------------------- */
-
-type DialKnobProps = {
-  spec: KnobSpec;
-  value: number;
-  onChange: (value: number) => void;
-  /** Called on every spring tick with the smooth live value so the 3D camera moves in lockstep. */
-  onLive: (value: number) => void;
-  /** Whether motor-driven detents may sound (hand turns always sound). */
-  canMotorSound: () => boolean;
-};
-
-function DialKnob({ spec, value, onChange, onLive, canMotorSound }: DialKnobProps) {
-  const rootRef = useRef<HTMLDivElement>(null);
-  const readoutRef = useRef<HTMLSpanElement>(null);
-  const spring = useRef<Spring | null>(null);
-  const index = useRef(-1);
-  const byHand = useRef<number | null>(null);
-  const handActive = useRef(false);
-  const drag = useRef<{ id: number; x: number; y: number; from: number } | null>(null);
-  const props = useRef({ spec, onChange, onLive, canMotorSound });
-  useLayoutEffect(() => {
-    props.current = { spec, onChange, onLive, canMotorSound };
-  });
-
-  useLayoutEffect(() => {
-    const root = rootRef.current!;
-    const lights = [...root.querySelectorAll<SVGPathElement>("[data-segment]")];
-    const centre = (SEGMENTS - 1) / 2;
-    let shown = -1;
-
-    const s = createSpring(0, springs.gentle, (deg) => {
-      const { spec: sp, onLive: live, canMotorSound: audible } = props.current;
-      root.style.setProperty("--a", `${(deg - SWEEP / 2).toFixed(2)}deg`);
-      const f = clamp(deg / SWEEP, 0, 1);
-      const at = f * (SEGMENTS - 1);
-      lights.forEach((light, i) => {
-        const on = sp.bipolar
-          ? at >= centre
-            ? i >= centre && i <= at + 0.5
-            : i <= centre && i >= at - 0.5
-          : f > 0 && i <= at + 0.5;
-        if (on) light.dataset.on = "";
-        else delete light.dataset.on;
-      });
-      const smoothVal = sp.min + (sp.max - sp.min) * f;
-      live(smoothVal);
-      const detent = Math.round(f * sp.detents);
-      if (detent !== shown) {
-        if (shown !== -1 && (handActive.current || audible())) {
-          play("tick", { gain: 0.48, pitch: 0.9 + (detent / sp.detents) * 0.25 });
-        }
-        shown = detent;
-        if (readoutRef.current) {
-          readoutRef.current.textContent = sp.format(valueAt(detent, sp.min, sp.max, sp.detents));
-        }
-      }
-    });
-    spring.current = s;
-    return () => s.stop();
-  }, []);
-
-  useLayoutEffect(() => {
-    const s = spring.current!;
-    const first = index.current === -1;
-    const i = indexOf(value, spec.min, spec.max, spec.detents);
-    index.current = i;
-    const target = (i / spec.detents) * SWEEP;
-    if (first || byHand.current === value || reducedMotion()) {
-      s.jump(target);
-    } else {
-      handActive.current = false;
-      s.set(target);
-    }
-    byHand.current = null;
-  }, [value, spec.min, spec.max, spec.detents]);
-
-  function turnTo(i: number, hand: boolean) {
-    const next = clamp(i, 0, spec.detents);
-    if (next === index.current) {
-      play("bump", { gain: 0.45 });
-      return;
-    }
-    index.current = next;
-    const v = valueAt(next, spec.min, spec.max, spec.detents);
-    handActive.current = true;
-    if (hand) byHand.current = v;
-    onChange(v);
-  }
-
-  const onWheelStep = useEffectEvent((up: boolean) => turnTo(index.current + (up ? 1 : -1), true));
-  useEffect(() => {
-    const el = rootRef.current!;
-    let acc = 0;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      acc -= e.deltaY;
-      if (Math.abs(acc) < 28) return;
-      onWheelStep(acc > 0);
-      acc = 0;
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
-
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const page = Math.max(1, Math.round(spec.detents / 8));
-    const delta = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: page, PageDown: -page }[e.key];
-    if (delta) turnTo(index.current + delta, false);
-    else if (e.key === "Home") turnTo(0, false);
-    else if (e.key === "End") turnTo(spec.detents, false);
-    else if (e.key === "0") turnTo(indexOf(spec.home, spec.min, spec.max, spec.detents), false);
-    else return;
-    e.preventDefault();
-  }
-
-  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    focusQuietly(e.currentTarget);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, from: index.current };
-    play("press", { gain: 0.55 });
-  }
-
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const travel = e.clientX - d.x - (e.clientY - d.y);
-    const next = clamp(d.from + Math.round(travel / (PX_PER_DETENT * (e.shiftKey ? 3 : 1))), 0, spec.detents);
-    if (next !== index.current) turnTo(next, true);
-  }
-
-  function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
-    if (drag.current?.id !== e.pointerId) return;
-    drag.current = null;
-    play("release", { gain: 0.55 });
-  }
-
-  const initDeg = ((indexOf(value, spec.min, spec.max, spec.detents) / spec.detents) * SWEEP - SWEEP / 2).toFixed(2);
-
-  return (
-    <div className="flex flex-col items-center gap-[0.3em]">
-      <div
-        ref={rootRef}
-        role="slider"
-        tabIndex={0}
-        aria-label={spec.label}
-        aria-orientation="vertical"
-        aria-valuemin={spec.min}
-        aria-valuemax={spec.max}
-        aria-valuenow={value}
-        aria-valuetext={spec.format(value)}
-        onKeyDown={onKeyDown}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onDoubleClick={() => {
-          turnTo(indexOf(spec.home, spec.min, spec.max, spec.detents), false);
-          play("select", { gain: 0.45 });
-        }}
-        className="relative size-[4.2em] cursor-ns-resize touch-none rounded-full outline-offset-2"
-        style={{ "--a": `${initDeg}deg` } as CSSProperties}
-      >
-        <svg aria-hidden data-part="light" viewBox="0 0 100 100" className="absolute inset-0 size-full">
-          {ARC_SEGMENTS.map((d, i) => (
-            <path
-              key={i}
-              data-segment
-              d={d}
-              strokeWidth="3.8"
-              strokeLinecap="round"
-              className="stroke-(--device-meter-off) transition-[stroke] duration-75 data-on:stroke-(--device-meter-on) drawn:stroke-(--device-draw-line)! drawn:data-on:stroke-(--device-draw-ink)!"
-            />
-          ))}
-        </svg>
-
-        <div
-          aria-hidden
-          data-part="collar"
-          className="absolute inset-[15%] rounded-full bg-black/[0.035] p-[5%] shadow-(--device-recess) dark:bg-black/30"
-        >
-          <div data-part="cap" className="relative size-full rounded-full [background:var(--device-wheel-face)] shadow-(--device-wheel-shadow)">
-            <div
-              className="absolute inset-0 rounded-full drawn:[background:repeating-conic-gradient(from_var(--a),var(--device-draw-ink)_0_2.4deg,transparent_2.4deg_7.5deg)]!"
-              style={{
-                background: "repeating-conic-gradient(from var(--a), var(--device-meter-off) 0 1.8deg, transparent 1.8deg 7.5deg)",
-                mask: "radial-gradient(circle closest-side, transparent 70%, #000 72%, #000 97%, transparent 100%)",
-              }}
-            />
-            <div className="absolute inset-[16%] rounded-full [background:var(--device-wheel-face)] shadow-[0_0_0_1px_rgb(0_0_0/0.06),inset_0_1px_0_rgb(255_255_255/0.9)] dark:shadow-[0_0_0_1px_rgb(0_0_0/0.5),inset_0_1px_0_rgb(255_255_255/0.08)] drawn:outline drawn:outline-1 drawn:outline-(--device-draw-line)" />
-            <div
-              className="absolute inset-0 rounded-full drawn:[background:conic-gradient(from_calc(var(--a)-3.5deg),var(--device-draw-ink)_0_7deg,transparent_7deg)]!"
-              style={{
-                background: "conic-gradient(from calc(var(--a) - 4deg), var(--device-key-ink) 0 8deg, transparent 8deg)",
-                mask: "radial-gradient(circle closest-side, transparent 28%, #000 30%, #000 64%, transparent 66%)",
-              }}
-            />
-          </div>
-        </div>
-      </div>
-
-      <span
-        ref={readoutRef}
-        aria-hidden
-        data-part="lcd"
-        className="min-h-[1.45em] min-w-[4.6em] rounded-[0.45em] px-[0.4em] py-[0.26em] text-center text-[0.68em] leading-none tabular-nums text-(--device-lcd-ink) [background:var(--device-lcd)] shadow-(--device-lcd-edge)"
-      >
-        {spec.format(value)}
-      </span>
-      <span
-        aria-hidden
-        data-part="lettering"
-        className="block text-[0.58em] font-semibold uppercase leading-none tracking-[0.14em] text-(--device-label) [text-shadow:var(--device-engrave)]"
-      >
-        {spec.label}
-      </span>
-    </div>
-  );
-}
-
-/* --- TitleCrawl: the reusable 3D perspective stage ------------------------ */
-
-export type TitleCrawlProps = {
-  /** The copy projected onto the 3D plane. */
+export interface PlaygroundState {
   text: string;
-  /** The motion path through perspective space. */
-  preset: CrawlPreset;
-  /** Controlled perspective parameters. */
-  values: PerspectiveValues;
-  /** Mutable live camera ref updated at 60 fps by the knobs' springs (optional for standalone use). */
-  liveRef?: { current: PerspectiveValues };
-  /** Assigned by TitleCrawl so external knob springs can repaint the camera even while paused. */
-  syncRef?: { current: () => void };
-  /** Whether the text advances along its path. */
-  playing?: boolean;
-  /** Called when a hand drags the vanishing point on the screen. */
-  onOriginChange?: (ox: number, oy: number) => void;
-  /** Called when a hand scrolls over the screen to bend the Depth lens. */
-  onDepthDelta?: (deltaEm: number) => void;
-  /** Called when double-clicking or pressing Home on the stage to reset the vanishing point. */
-  onResetOrigin?: () => void;
-  /** Called when Space is pressed on the focused stage. */
-  onTogglePlay?: () => void;
-  /** Called on any direct interaction with the stage. */
-  onInteract?: () => void;
-  className?: string;
-};
-
-/**
- * An anamorphic 2.35:1 3D perspective stage. Drag anywhere on the screen to
- * move the vanishing point under a subtle optical crosshair, scroll to zoom
- * the focal length, or double-click to return the vanishing point home.
- */
-export function TitleCrawl({
-  text,
-  preset,
-  values,
-  liveRef,
-  syncRef,
-  playing = true,
-  onOriginChange,
-  onDepthDelta,
-  onResetOrigin,
-  onTogglePlay,
-  onInteract,
-  className = "",
-}: TitleCrawlProps) {
-  const screenRef = useRef<HTMLDivElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
-  const cameraRef = useRef<HTMLDivElement>(null);
-  const crosshairRef = useRef<HTMLDivElement>(null);
-  const slotRefs = useRef<(HTMLSpanElement | null)[]>([]);
-
-  const [draggingOrigin, setDraggingOrigin] = useState(false);
-
-  const anim = useRef({
-    preset,
-    prevPreset: preset,
-    phase: 0,
-    prevPhase: 0,
-    morph: 1,
-    playing,
-    lineEm: 4.5,
-    ox: values.ox,
-    oy: values.oy,
-    visible: false,
-    raf: 0,
-    last: 0,
-  });
-
-  const vpSprings = useRef<{ ox: Spring; oy: Spring } | null>(null);
-  const drag = useRef<{ id: number; lastX: number; lastY: number; ticked: number } | null>(null);
-  const callbacks = useRef({ onOriginChange, onDepthDelta, onResetOrigin, onTogglePlay, onInteract, values });
-  useLayoutEffect(() => {
-    callbacks.current = { onOriginChange, onDepthDelta, onResetOrigin, onTogglePlay, onInteract, values };
-  });
-
-  const wakeRef = useRef<() => void>(() => {});
-  const applyCameraRef = useRef<() => void>(() => {});
-
-  const measure = useEffectEvent(() => {
-    const slot = slotRefs.current[0];
-    const stage = stageRef.current;
-    if (!slot || !stage) return;
-    const fs = parseFloat(getComputedStyle(stage).fontSize) || 13;
-    anim.current.lineEm = Math.max(3.6, slot.offsetHeight / fs);
-    wakeRef.current();
-  });
-
-  useLayoutEffect(() => {
-    const a = anim.current;
-    const screen = screenRef.current!;
-    const stage = stageRef.current!;
-    const camera = cameraRef.current!;
-    const reduced = reducedMotion();
-
-    function applyCamera() {
-      const v = liveRef ? liveRef.current : callbacks.current.values;
-      stage.style.perspective = `${v.depth.toFixed(2)}em`;
-      stage.style.perspectiveOrigin = `${a.ox.toFixed(1)}% ${a.oy.toFixed(1)}%`;
-      camera.style.transform = `rotateX(${v.tilt.toFixed(2)}deg) rotateY(${v.turn.toFixed(2)}deg) rotateZ(${v.roll.toFixed(2)}deg)`;
-      if (crosshairRef.current) {
-        crosshairRef.current.style.setProperty("--ox", `${a.ox.toFixed(1)}%`);
-        crosshairRef.current.style.setProperty("--oy", `${a.oy.toFixed(1)}%`);
-      }
-    }
-
-    function applySlots() {
-      const m = a.morph >= 1 ? 1 : 1 - Math.pow(1 - a.morph, 3);
-      for (let i = 0; i < SLOTS; i++) {
-        const el = slotRefs.current[i];
-        if (!el) continue;
-        const next = slotAt(a.preset, i, a.phase, a.lineEm);
-        let x = next.x;
-        let y = next.y;
-        let z = next.z;
-        let scale = next.scale;
-        let opacity = next.opacity;
-        if (m < 1) {
-          const prev = slotAt(a.prevPreset, i, a.prevPhase, a.lineEm);
-          x = lerp(prev.x, next.x, m);
-          y = lerp(prev.y, next.y, m);
-          z = lerp(prev.z, next.z, m);
-          scale = lerp(prev.scale, next.scale, m);
-          opacity = lerp(prev.opacity, next.opacity, m);
-        }
-        el.style.transform = `translate3d(${x.toFixed(3)}em, ${y.toFixed(3)}em, ${z.toFixed(3)}em) scale(${scale.toFixed(3)})`;
-        el.style.opacity = opacity.toFixed(3);
-      }
-    }
-
-    function frame(now: number) {
-      const dt = Math.min(0.05, (now - (a.last || now)) / 1000);
-      a.last = now;
-      if (a.playing && !reduced) {
-        a.phase += dt;
-      }
-      if (a.morph < 1) {
-        a.morph = reduced ? 1 : Math.min(1, a.morph + dt / MORPH_S);
-      }
-      applyCamera();
-      applySlots();
-      const running = (a.playing && !reduced) || a.morph < 1;
-      a.raf = a.visible && running ? requestAnimationFrame(frame) : 0;
-    }
-
-    function wake() {
-      applyCamera();
-      applySlots();
-      const running = (a.playing && !reduced) || a.morph < 1;
-      if (!a.raf && a.visible && running) {
-        a.last = 0;
-        a.raf = requestAnimationFrame(frame);
-      }
-    }
-
-    const sp = {
-      ox: createSpring(a.ox, springs.gentle, (v) => {
-        a.ox = v;
-        applyCamera();
-      }),
-      oy: createSpring(a.oy, springs.gentle, (v) => {
-        a.oy = v;
-        applyCamera();
-      }),
-    };
-    vpSprings.current = sp;
-    wakeRef.current = wake;
-    applyCameraRef.current = applyCamera;
-    if (syncRef) syncRef.current = applyCamera;
-
-    const visibility = new IntersectionObserver(([entry]) => {
-      a.visible = entry.isIntersecting;
-      if (a.visible) wake();
-      else if (a.raf) {
-        cancelAnimationFrame(a.raf);
-        a.raf = 0;
-      }
-    });
-    visibility.observe(screen);
-
-    const resizeObserver = new ResizeObserver(measure);
-    resizeObserver.observe(stage);
-
-    applyCamera();
-    applySlots();
-
-    return () => {
-      cancelAnimationFrame(a.raf);
-      a.raf = 0;
-      a.visible = false;
-      sp.ox.stop();
-      sp.oy.stop();
-      vpSprings.current = null;
-      if (syncRef) syncRef.current = () => {};
-      visibility.disconnect();
-      resizeObserver.disconnect();
-    };
-  }, [liveRef, syncRef]);
-
-  useLayoutEffect(() => {
-    measure();
-  }, [text, preset]);
-
-  useEffect(() => {
-    anim.current.playing = playing;
-    wakeRef.current();
-  }, [playing]);
-
-  // Apply updated knob values immediately even when playback is paused.
-  useEffect(() => {
-    applyCameraRef.current();
-  }, [values.depth, values.tilt, values.turn, values.roll]);
-
-  // Spring vanishing point when changed from outside (preset recall or reset); jump under a hand.
-  useEffect(() => {
-    const sp = vpSprings.current;
-    if (!sp) return;
-    if (drag.current || reducedMotion()) {
-      sp.ox.jump(values.ox);
-      sp.oy.jump(values.oy);
-    } else {
-      sp.ox.set(values.ox);
-      sp.oy.set(values.oy);
-    }
-  }, [values.ox, values.oy]);
-
-  // Preset path change: smoothly blend slot trajectories over 450 ms.
-  const prevPresetProp = useRef(preset);
-  useEffect(() => {
-    if (prevPresetProp.current === preset) return;
-    const a = anim.current;
-    a.prevPreset = prevPresetProp.current;
-    a.prevPhase = a.phase;
-    a.preset = preset;
-    a.phase = 0;
-    a.morph = reducedMotion() ? 1 : 0;
-    prevPresetProp.current = preset;
-    wakeRef.current();
-  }, [preset]);
-
-  // Wheel over the screen bends the Depth lens directly.
-  const onWheelDepth = useEffectEvent((deltaY: number) => {
-    callbacks.current.onInteract?.();
-    callbacks.current.onDepthDelta?.(deltaY > 0 ? 1 : -1);
-  });
-  useEffect(() => {
-    const el = screenRef.current!;
-    let acc = 0;
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      acc += e.deltaY;
-      if (Math.abs(acc) < 28) return;
-      onWheelDepth(acc);
-      acc = 0;
-    };
-    el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => el.removeEventListener("wheel", handleWheel);
-  }, []);
-
-  function pointToOrigin(clientX: number, clientY: number) {
-    const rect = screenRef.current!.getBoundingClientRect();
-    const ox = Math.round(clamp(((clientX - rect.left) / rect.width) * 100, VP_MIN, VP_MAX));
-    const oy = Math.round(clamp(((clientY - rect.top) / rect.height) * 100, VP_MIN, VP_MAX));
-    return { ox, oy };
-  }
-
-  function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    focusQuietly(e.currentTarget);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    callbacks.current.onInteract?.();
-    const { ox, oy } = pointToOrigin(e.clientX, e.clientY);
-    drag.current = { id: e.pointerId, lastX: ox, lastY: oy, ticked: 0 };
-    setDraggingOrigin(true);
-    vpSprings.current?.ox.jump(ox);
-    vpSprings.current?.oy.jump(oy);
-    callbacks.current.onOriginChange?.(ox, oy);
-    play("press", { gain: 0.5 });
-  }
-
-  function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const { ox, oy } = pointToOrigin(e.clientX, e.clientY);
-    const moved = Math.hypot(ox - d.lastX, oy - d.lastY);
-    if (moved < 0.5) return;
-    d.lastX = ox;
-    d.lastY = oy;
-    vpSprings.current?.ox.jump(ox);
-    vpSprings.current?.oy.jump(oy);
-    callbacks.current.onOriginChange?.(ox, oy);
-    d.ticked += moved;
-    if (d.ticked >= VP_TICK) {
-      d.ticked %= VP_TICK;
-      play("tick", { gain: 0.4, pitch: 0.92 + (1 - oy / 100) * 0.2 });
-    }
-  }
-
-  function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
-    if (drag.current?.id !== e.pointerId) return;
-    drag.current = null;
-    setDraggingOrigin(false);
-    play("release", { gain: 0.5 });
-  }
-
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === " ") {
-      e.preventDefault();
-      callbacks.current.onInteract?.();
-      callbacks.current.onTogglePlay?.();
-      return;
-    }
-    if (e.key === "Home" || e.key === "0") {
-      e.preventDefault();
-      callbacks.current.onInteract?.();
-      callbacks.current.onResetOrigin?.();
-      play("select", { gain: 0.5 });
-      return;
-    }
-    const step = 6;
-    let dx = 0;
-    let dy = 0;
-    if (e.key === "ArrowLeft") dx = -step;
-    else if (e.key === "ArrowRight") dx = step;
-    else if (e.key === "ArrowUp") dy = -step;
-    else if (e.key === "ArrowDown") dy = step;
-    else return;
-    e.preventDefault();
-    callbacks.current.onInteract?.();
-    const ox = clamp(Math.round(anim.current.ox + dx), VP_MIN, VP_MAX);
-    const oy = clamp(Math.round(anim.current.oy + dy), VP_MIN, VP_MAX);
-    if (ox === Math.round(anim.current.ox) && oy === Math.round(anim.current.oy)) {
-      play("bump", { gain: 0.45 });
-      return;
-    }
-    callbacks.current.onOriginChange?.(ox, oy);
-    play("tick", { gain: 0.48, pitch: detentPitch() });
-  }
-
-  const [initial] = useState(() => ({
-    values,
-    slots: Array.from({ length: SLOTS }, (_, i) => slotAt(preset, i, 0, 4.5)),
-  }));
-
-  const display = text.trim() || DEFAULT_TEXT;
-  const wrapLong = display.length > 34;
-
-  return (
-    <div
-      data-part="bezel"
-      className={cx(
-        "rounded-[0.7em] bg-(--device-rim) p-[0.28em] shadow-[0_1px_0_rgb(255_255_255/0.7),inset_0_1px_2px_rgb(0_0_0/0.6)] dark:shadow-[0_1px_0_rgb(255_255_255/0.06),inset_0_1px_2px_rgb(0_0_0/0.6)]",
-        className,
-      )}
-    >
-      <div
-        ref={screenRef}
-        role="group"
-        tabIndex={0}
-        aria-label="Perspective stage — drag or use arrow keys to move vanishing point, scroll to adjust depth, Space to pause, Home to reset"
-        data-part="screen"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        onDoubleClick={() => {
-          callbacks.current.onInteract?.();
-          callbacks.current.onResetOrigin?.();
-          play("select", { gain: 0.5 });
-        }}
-        onKeyDown={onKeyDown}
-        className="relative block aspect-[2.35/1] cursor-crosshair touch-none rounded-[0.45em] bg-panel text-ink outline-offset-2"
-      >
-        {/* All 3D transforms and the optical crosshair live inside this clipped leaf wrapper. */}
-        <div aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
-          <div
-            ref={stageRef}
-            className="relative flex size-full items-center justify-center"
-            style={{
-              perspective: `${initial.values.depth}em`,
-              perspectiveOrigin: `${initial.values.ox}% ${initial.values.oy}%`,
-            }}
-          >
-            <div
-              ref={cameraRef}
-              className="relative flex size-full items-center justify-center [transform-style:preserve-3d]"
-              style={{
-                transform: `rotateX(${initial.values.tilt}deg) rotateY(${initial.values.turn}deg) rotateZ(${initial.values.roll}deg)`,
-              }}
-            >
-              {initial.slots.map((init, i) => (
-                <span
-                  key={i}
-                  ref={(el) => {
-                    slotRefs.current[i] = el;
-                  }}
-                  className={cx(
-                    "absolute text-center text-[4.2em] font-normal leading-[1.12] tracking-[-0.03em] [backface-visibility:hidden]",
-                    wrapLong ? "max-w-[22ch] text-balance" : "whitespace-nowrap",
-                  )}
-                  style={{
-                    transform: `translate3d(${init.x.toFixed(3)}em, ${init.y.toFixed(3)}em, ${init.z.toFixed(3)}em) scale(${init.scale.toFixed(3)})`,
-                    opacity: Number(init.opacity.toFixed(3)),
-                  } as CSSProperties}
-                >
-                  {display}
-                </span>
-              ))}
-            </div>
-          </div>
-
-          {/* Optical vanishing-point crosshair: appears while a hand pulls the horizon across the screen. */}
-          <div
-            ref={crosshairRef}
-            className={cx(
-              "pointer-events-none absolute inset-0 transition-opacity ease-out",
-              draggingOrigin ? "opacity-100 duration-75" : "opacity-0 duration-(--duration-exit)",
-            )}
-            style={{ "--ox": `${initial.values.ox}%`, "--oy": `${initial.values.oy}%` } as CSSProperties}
-          >
-            <span className="absolute inset-x-0 top-(--oy) h-px bg-ink/15 drawn:bg-(--device-draw-line)!" />
-            <span className="absolute inset-y-0 left-(--ox) w-px bg-ink/15 drawn:bg-(--device-draw-line)!" />
-            <span className="absolute left-(--ox) top-(--oy) size-[0.42em] -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--device-hold) drawn:bg-(--device-draw-ink)!" />
-          </div>
-        </div>
-
-        {/* Glass sheen over the screen, and its recessed edge. */}
-        <span
-          aria-hidden
-          data-part="glass"
-          className="pointer-events-none absolute inset-0 rounded-[inherit] [background:var(--screen-glass)] shadow-(--device-lcd-edge)"
-        />
-      </div>
-    </div>
-  );
+  space: SpaceMode;
+  wall: WallFace;
+  orbView: OrbView;
+  theme: StudioTheme;
+  /** Yellow focal point / perspective-origin (0.14..0.86) */
+  focusX: number;
+  focusY: number;
+  /** Room depth multiplier (0.45..2.8) */
+  depth: number;
+  /** Camera focal length multiplier — lower = wider dramatic lens (0.48..2.4) */
+  lens: number;
+  /** Chamber pan / orb yaw (degrees) */
+  pan: number;
+  /** Chamber tilt / orb pitch (degrees) */
+  tilt: number;
+  /** Ellipsoid horizontal morph (0.45..1.85) */
+  ellipseX: number;
+  /** Ellipsoid vertical morph (0.35..1.45) */
+  ellipseY: number;
+  /** Scroll speed (-2..3, 0 = frozen) */
+  speed: number;
+  /** Letter scale (0.55..1.65) */
+  size: number;
+  /** Letter spacing in em (-0.04..0.28) */
+  track: number;
+  /** Parallel text rows / latitude bands (1..3) */
+  bands: number;
+  /** Depth fog intensity (0..1) */
+  fog: number;
+  /** Guideline divisions (2..8) */
+  gridDivs: number;
+  /** Show perspective wall / meridian guidelines */
+  showGrid: boolean;
+  /** Highlight yellow focal back wall / horizon ring */
+  showFocus: boolean;
+  /** Playback state */
+  playing: boolean;
 }
 
-/* --- Preset icons: three perspective silhouettes -------------------------- */
+export const INITIAL_STATE: PlaygroundState = {
+  text: "WE ARE OUTSIDE RIGHT NOW",
+  space: "box",
+  wall: "right",
+  orbView: "outside",
+  theme: "blueprint",
+  focusX: 0.35,
+  focusY: 0.48,
+  depth: 1.35,
+  lens: 0.88,
+  pan: 0,
+  tilt: 0,
+  ellipseX: 1.38,
+  ellipseY: 0.78,
+  speed: 0.85,
+  size: 1.0,
+  track: 0.04,
+  bands: 1,
+  fog: 0.52,
+  gridDivs: 4,
+  showGrid: true,
+  showFocus: true,
+  playing: true,
+};
 
-function PresetGlyph({ id }: { id: CrawlPreset }) {
-  if (id === "wedge") {
-    return (
-      <svg viewBox="0 0 12 12" className="size-[0.85em] fill-none stroke-current" strokeWidth="1.35" strokeLinejoin="round">
-        <path d="M2 4.3L10 2V10L2 7.7Z" />
-      </svg>
-    );
+interface ThemeTokens {
+  label: string;
+  stageBg: string;
+  wallFloor: string;
+  wallCeiling: string;
+  wallSide: string;
+  frameStroke: string;
+  gridStroke: string;
+  gridBackStroke: string;
+  focusStroke: string;
+  focusFill: string;
+  focusGlow: string;
+  textInk: string;
+  bandWash: string;
+  fogRgb: string;
+  uiBg: string;
+  uiBorder: string;
+  uiInk: string;
+  uiMuted: string;
+  uiPillActiveBg: string;
+  uiPillActiveInk: string;
+}
+
+const THEMES: Record<StudioTheme, ThemeTokens> = {
+  blueprint: {
+    label: "Blueprint",
+    stageBg: "#f3f2ee",
+    wallFloor: "rgba(20, 20, 22, 0.055)",
+    wallCeiling: "rgba(20, 20, 22, 0.02)",
+    wallSide: "rgba(20, 20, 22, 0.032)",
+    frameStroke: "rgba(20, 20, 22, 0.78)",
+    gridStroke: "rgba(20, 20, 22, 0.28)",
+    gridBackStroke: "rgba(20, 20, 22, 0.14)",
+    focusStroke: "#eab308",
+    focusFill: "rgba(234, 179, 8, 0.11)",
+    focusGlow: "0 0 28px rgba(234, 179, 8, 0.24)",
+    textInk: "#dc2626",
+    bandWash: "rgba(220, 38, 38, 0.05)",
+    fogRgb: "243, 242, 238",
+    uiBg: "rgba(255, 255, 255, 0.86)",
+    uiBorder: "rgba(20, 20, 22, 0.12)",
+    uiInk: "#141416",
+    uiMuted: "#626269",
+    uiPillActiveBg: "#141416",
+    uiPillActiveInk: "#f7f7f5",
+  },
+  obsidian: {
+    label: "Obsidian",
+    stageBg: "#0b0b0e",
+    wallFloor: "rgba(255, 255, 255, 0.05)",
+    wallCeiling: "rgba(255, 255, 255, 0.018)",
+    wallSide: "rgba(255, 255, 255, 0.03)",
+    frameStroke: "rgba(244, 244, 246, 0.65)",
+    gridStroke: "rgba(244, 244, 246, 0.22)",
+    gridBackStroke: "rgba(244, 244, 246, 0.10)",
+    focusStroke: "#facc15",
+    focusFill: "rgba(250, 204, 21, 0.09)",
+    focusGlow: "0 0 38px rgba(250, 204, 21, 0.30)",
+    textInk: "#f43f5e",
+    bandWash: "rgba(244, 63, 94, 0.07)",
+    fogRgb: "11, 11, 14",
+    uiBg: "rgba(18, 18, 22, 0.86)",
+    uiBorder: "rgba(255, 255, 255, 0.12)",
+    uiInk: "#f4f4f6",
+    uiMuted: "#9898a2",
+    uiPillActiveBg: "#f4f4f6",
+    uiPillActiveInk: "#0b0b0e",
+  },
+  slate: {
+    label: "Slate",
+    stageBg: "#e7e6e2",
+    wallFloor: "rgba(20, 20, 22, 0.055)",
+    wallCeiling: "rgba(20, 20, 22, 0.02)",
+    wallSide: "rgba(20, 20, 22, 0.032)",
+    frameStroke: "rgba(20, 20, 22, 0.72)",
+    gridStroke: "rgba(20, 20, 22, 0.24)",
+    gridBackStroke: "rgba(20, 20, 22, 0.12)",
+    focusStroke: "#eab308",
+    focusFill: "rgba(234, 179, 8, 0.09)",
+    focusGlow: "0 0 22px rgba(234, 179, 8, 0.20)",
+    textInk: "#161618",
+    bandWash: "rgba(20, 20, 22, 0.03)",
+    fogRgb: "231, 230, 226",
+    uiBg: "rgba(248, 248, 246, 0.88)",
+    uiBorder: "rgba(20, 20, 22, 0.12)",
+    uiInk: "#141416",
+    uiMuted: "#5e5e65",
+    uiPillActiveBg: "#141416",
+    uiPillActiveInk: "#f8f8f6",
+  },
+};
+
+const ORB_PRESETS = [
+  { id: "sphere", label: "Sphere", ellipseX: 1.0, ellipseY: 1.0 },
+  { id: "eclipse", label: "Eclipse", ellipseX: 1.56, ellipseY: 0.72 },
+  { id: "tall", label: "Ovoid", ellipseX: 0.72, ellipseY: 1.28 },
+  { id: "disk", label: "Disk", ellipseX: 1.72, ellipseY: 0.42 },
+] as const;
+
+const WALL_FOCUS_DEFAULTS: Record<WallFace, [number, number]> = {
+  right: [0.35, 0.48],
+  left: [0.65, 0.48],
+  floor: [0.5, 0.34],
+  ceiling: [0.5, 0.66],
+  tunnel: [0.5, 0.5],
+};
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function mod(n: number, m: number): number {
+  if (m <= 0) return 0;
+  return ((n % m) + m) % m;
+}
+
+/* ── 3D Vector & Rotation Helpers for the Morphable Ellipsoid Orb ───────── */
+
+type Vec3 = [number, number, number];
+
+function normalize3(v: Vec3): Vec3 {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/** Build 3×3 rotation matrix from yaw (Y), pitch (X), roll (Z) in radians. */
+function makeRotMatrix(rx: number, ry: number, rz: number): number[] {
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+  // R = Rz * Rx * Ry
+  return [
+    cz * cy - sz * sx * sy, -sz * cx, cz * sy + sz * sx * cy,
+    sz * cy + cz * sx * sy,  cz * cx, sz * sy - cz * sx * cy,
+    -cx * sy,                sx,      cx * cy,
+  ];
+}
+
+function mulMat3(m: number[], v: Vec3): Vec3 {
+  return [
+    m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+    m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+    m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+  ];
+}
+
+/**
+ * Cumulative arc-length lookup table around an ellipse of radii (a, b)
+ * so glyphs stay evenly spaced even on extreme eclipse/disk morphs.
+ */
+function buildEllipseArcTable(a: number, b: number, steps = 128) {
+  const cum = new Float64Array(steps + 1);
+  let total = 0;
+  for (let i = 1; i <= steps; i++) {
+    const t0 = ((i - 1) / steps) * Math.PI * 2;
+    const t1 = (i / steps) * Math.PI * 2;
+    const tm = (t0 + t1) * 0.5;
+    const ds = Math.hypot(a * Math.cos(tm), b * Math.sin(tm)) * (t1 - t0);
+    total += ds;
+    cum[i] = total;
   }
-  if (id === "crawl") {
-    return (
-      <svg viewBox="0 0 12 12" className="size-[0.85em] fill-none stroke-current" strokeWidth="1.35" strokeLinejoin="round">
-        <path d="M3.6 2.4H8.4L10.3 9.6H1.7Z" />
-      </svg>
-    );
+  return { cum, total, steps };
+}
+
+function thetaForArcFraction(
+  table: { cum: Float64Array; total: number; steps: number },
+  frac: number,
+): number {
+  const f = mod(frac, 1);
+  const target = f * table.total;
+  let lo = 0;
+  let hi = table.steps;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (table.cum[mid] <= target) lo = mid;
+    else hi = mid;
   }
+  const s0 = table.cum[lo];
+  const s1 = table.cum[hi];
+  const local = s1 > s0 ? (target - s0) / (s1 - s0) : 0;
+  return ((lo + local) / table.steps) * Math.PI * 2;
+}
+
+/* ── SVG Wall Grid Component (Rendered directly on each 3D wall plane) ──── */
+
+function WallGridSvg({
+  divs,
+  stroke,
+  frameStroke,
+  showGrid,
+  isBack = false,
+}: {
+  divs: number;
+  stroke: string;
+  frameStroke: string;
+  showGrid: boolean;
+  isBack?: boolean;
+}) {
+  const lines = useMemo(() => {
+    const arr: number[] = [];
+    for (let i = 1; i < divs; i++) arr.push((i / divs) * 100);
+    return arr;
+  }, [divs]);
+
+  if (!showGrid && !isBack) return null;
+
   return (
-    <svg viewBox="0 0 12 12" className="size-[0.85em] fill-none stroke-current" strokeWidth="1.35" strokeLinecap="round">
-      <path d="M2.2 3.8L9.8 8.2" />
-      <path d="M3.6 7.8L8.4 10.2" opacity="0.45" />
+    <svg
+      aria-hidden
+      viewBox="0 0 100 100"
+      preserveAspectRatio="none"
+      className="pointer-events-none absolute inset-0 h-full w-full"
+    >
+      {showGrid &&
+        lines.map((p) => (
+          <g key={p}>
+            <line
+              x1={p}
+              y1={0}
+              x2={p}
+              y2={100}
+              stroke={stroke}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={0}
+              y1={p}
+              x2={100}
+              y2={p}
+              stroke={stroke}
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            />
+          </g>
+        ))}
+      {showGrid && !isBack && (
+        <rect
+          x={0}
+          y={0}
+          width={100}
+          height={100}
+          fill="none"
+          stroke={frameStroke}
+          strokeWidth={1.1}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
     </svg>
   );
 }
 
-/* --- Demo: perspective playground with four motorized knobs --------------- */
-
-export default function Demo() {
-  const [text, setText] = useState(DEFAULT_TEXT);
-  const [preset, setPreset] = useState<CrawlPreset>("wedge");
-  const [values, setValues] = useState<PerspectiveValues>(PRESET_MAP.wedge);
-  const [playing, setPlaying] = useState(false);
-  const [cycling, setCycling] = useState(false);
-  const [edited, setEdited] = useState(false);
-  const [announcement, setAnnouncement] = useState("");
-
-  const rootRef = useRef<HTMLDivElement>(null);
-  const liveRef = useRef<PerspectiveValues>({ ...PRESET_MAP.wedge });
-  const syncRef = useRef<() => void>(() => {});
-  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const touched = useRef(false);
-
-  function claimHand() {
-    if (!touched.current) {
-      touched.current = true;
-      setCycling(false);
-    }
-  }
-
-  /** Recalls a preset: motors all four knobs with a 70 ms stagger and springs the vanishing point. */
-  function recall(next: CrawlPreset, byHand: boolean) {
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
-    if (byHand) claimHand();
-    const target = PRESET_MAP[next];
-    setPreset(next);
-    setEdited(false);
-    if (byHand && !playing && !reducedMotion()) setPlaying(true);
-
-    // Move vanishing point immediately on its springs, then stagger the four motorized knobs.
-    setValues((v) => ({ ...v, ox: target.ox, oy: target.oy }));
-    const keys: KnobParam[] = ["depth", "tilt", "turn", "roll"];
-    if (reducedMotion()) {
-      setValues(target);
-    } else {
-      timers.current = keys.map((k, i) =>
-        setTimeout(() => {
-          setValues((v) => ({ ...v, [k]: target[k] }));
-        }, i * STAGGER_MS),
-      );
-    }
-    if (byHand) {
-      const label = PRESETS.find((p) => p.id === next)?.label ?? next;
-      setAnnouncement(`${label} preset`);
-    }
-  }
-
-  const powerUp = useEffectEvent(() => {
-    if (hostTransport(rootRef.current) === "stop" || touched.current) return;
-    if (reducedMotion()) return;
-    setPlaying(true);
-    setCycling(true);
-  });
-
-  useEffect(() => {
-    const root = rootRef.current;
-    const raf = requestAnimationFrame(powerUp);
-    const host = root?.closest("[data-transport]");
-    const observer = new MutationObserver(() => {
-      if (hostTransport(root) === "play") powerUp();
-    });
-    if (host) observer.observe(host, { attributes: true, attributeFilter: ["data-transport"] });
-    const pending = timers;
-    return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
-      pending.current.forEach(clearTimeout);
-    };
-  }, []);
-
-  const stepPreset = useEffectEvent(() => {
-    const idx = PRESETS.findIndex((p) => p.id === preset);
-    const next = PRESETS[(idx + 1) % PRESETS.length].id;
-    recall(next, false);
-  });
-
-  useEffect(() => {
-    if (!cycling) return;
-    const id = setTimeout(stepPreset, CYCLE_MS);
-    return () => clearTimeout(id);
-  }, [cycling, preset]);
-
-  function togglePlay() {
-    claimHand();
-    setPlaying((p) => {
-      const next = !p;
-      setAnnouncement(next ? "Playing" : "Paused");
-      return next;
-    });
-  }
-
-  function onPresetKeyDown(e: KeyboardEvent<HTMLButtonElement>, i: number) {
-    const next = {
-      ArrowRight: i + 1,
-      ArrowDown: i + 1,
-      ArrowLeft: i - 1,
-      ArrowUp: i - 1,
-      Home: 0,
-      End: PRESETS.length - 1,
-    }[e.key];
-    if (next === undefined) return;
-    e.preventDefault();
-    if (next < 0 || next >= PRESETS.length || next === i) {
-      play("bump", { gain: 0.5 });
-      return;
-    }
-    play("tick", { pitch: detentPitch() });
-    recall(PRESETS[next].id, true);
-    rootRef.current?.querySelector<HTMLElement>(`[data-preset-key="${next}"]`)?.focus();
-  }
-
-  const chipState = !playing ? "hold" : edited ? "edit" : "run";
-  const chipLabel = chipState === "hold" ? "Hold" : chipState === "edit" ? "Edit" : "Run";
-
+function WallMarquee({
+  wall,
+  bands,
+  unitCopy,
+  wallFontSize,
+  track,
+  fog,
+  fogDirection,
+  textInk,
+  bandWash,
+  fogRgb,
+  onTrackRef,
+}: {
+  wall: "left" | "back" | "right";
+  bands: number;
+  unitCopy: string;
+  wallFontSize: number;
+  track: number;
+  fog: number;
+  fogDirection: "to right" | "to left" | "none";
+  textInk: string;
+  bandWash: string;
+  fogRgb: string;
+  onTrackRef: (wall: "left" | "back" | "right", band: number, node: HTMLDivElement | null) => void;
+}) {
+  const repeatCount = 10;
   return (
-    <div ref={rootRef} className="@container w-full max-w-[450px] select-none">
+    <>
       <div
-        data-part="plate"
-        className="relative isolate animate-enter overflow-hidden rounded-[1.25em] p-[0.8em] text-[clamp(10px,3.4cqw,13px)] [background:var(--device-body)] shadow-[var(--device-body-edge),0_1px_2px_rgb(0_0_0/0.06),0_16px_32px_-18px_rgb(0_0_0/0.3)] @[26rem]:p-[0.95em]"
+        className="pointer-events-none absolute inset-0 flex flex-col justify-center"
+        style={{ background: bandWash }}
       >
-        <div aria-hidden className="device-grain pointer-events-none absolute inset-0 -z-10 rounded-[inherit]" />
-
-        <TitleCrawl
-          text={text}
-          preset={preset}
-          values={values}
-          liveRef={liveRef}
-          syncRef={syncRef}
-          playing={playing}
-          onInteract={claimHand}
-          onTogglePlay={togglePlay}
-          onOriginChange={(ox, oy) => {
-            setEdited(true);
-            liveRef.current.ox = ox;
-            liveRef.current.oy = oy;
-            setValues((v) => ({ ...v, ox, oy }));
-          }}
-          onResetOrigin={() => {
-            const target = PRESET_MAP[preset];
-            setValues((v) => ({ ...v, ox: target.ox, oy: target.oy }));
-            setAnnouncement("Vanishing point reset");
-          }}
-          onDepthDelta={(step) => {
-            setEdited(true);
-            const depthSpec = KNOBS[0];
-            setValues((v) => {
-              const cur = indexOf(v.depth, depthSpec.min, depthSpec.max, depthSpec.detents);
-              const next = clamp(cur + step, 0, depthSpec.detents);
-              if (next === cur) {
-                play("bump", { gain: 0.4 });
-                return v;
-              }
-              return { ...v, depth: valueAt(next, depthSpec.min, depthSpec.max, depthSpec.detents) };
-            });
+        {Array.from({ length: bands }, (_, b) => (
+          <div
+            key={b}
+            className="relative flex w-full items-center overflow-hidden"
+            style={{ height: `${Math.round(78 / bands)}%` }}
+          >
+            <div
+              ref={(node) => onTrackRef(wall, b, node)}
+              className="flex whitespace-nowrap will-change-transform"
+              style={{
+                color: textInk,
+                fontSize: `${wallFontSize}px`,
+                fontWeight: 700,
+                letterSpacing: `${track}em`,
+                lineHeight: 0.94,
+              }}
+            >
+              {Array.from({ length: repeatCount }, (_, k) => (
+                <span key={k} className="inline-block shrink-0 whitespace-pre">
+                  {unitCopy}
+                </span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      {fogDirection !== "none" && fog > 0.01 && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: `linear-gradient(${fogDirection}, rgba(${fogRgb}, ${(fog * 0.72).toFixed(2)}) 0%, rgba(${fogRgb}, 0) 68%)`,
           }}
         />
+      )}
+    </>
+  );
+}
 
-        {/* Black-glass text LCD beside the three preset keys and play/pause. */}
-        <div className="mt-[0.55em] flex items-stretch gap-[0.38em]">
+/* ── Shared 3D Stage: Gridded Perspective Chamber + Morphable Orb ───────── */
+
+interface PerspectiveStageProps {
+  state: PlaygroundState;
+  onPatch: (patch: Partial<PlaygroundState>) => void;
+  fullscreen?: boolean;
+  hudOffsetY?: number;
+  className?: string;
+}
+
+export function PerspectiveStage({
+  state,
+  onPatch,
+  fullscreen = false,
+  hudOffsetY = 0,
+  className = "",
+}: PerspectiveStageProps) {
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [boxSize, setBoxSize] = useState({ w: 800, h: 500 });
+  const [dragging, setDragging] = useState(false);
+
+  // Refs for 60fps imperative animation without React re-render overhead
+  const stateRef = useRef(state);
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  const sizeRef = useRef(boxSize);
+  useEffect(() => {
+    sizeRef.current = boxSize;
+  }, [boxSize]);
+
+  const hudOffsetRef = useRef(hudOffsetY);
+  useEffect(() => {
+    hudOffsetRef.current = hudOffsetY;
+  }, [hudOffsetY]);
+
+  // Wall marquee track refs (for zero-jank 60fps translate3d)
+  const rightTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const leftTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const backTrackRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const floorTrackRef = useRef<HTMLDivElement | null>(null);
+  const ceilingTrackRef = useRef<HTMLDivElement | null>(null);
+  const measureHorizontalRef = useRef<HTMLSpanElement | null>(null);
+  const measureVerticalRef = useRef<HTMLDivElement | null>(null);
+
+  // Orb DOM refs (SVG wireframe paths + curved 3D glyph spans)
+  const orbBackGridRef = useRef<SVGPathElement | null>(null);
+  const orbFrontGridRef = useRef<SVGPathElement | null>(null);
+  const orbFocusRingRef = useRef<SVGPathElement | null>(null);
+  const orbRimRef = useRef<SVGPathElement | null>(null);
+  const orbGlyphRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  // Live animation phase + orb spin inertia
+  const phaseRef = useRef(0);
+  const orbSpinRef = useRef({ yaw: 0.25, pitch: -0.26, vyaw: 0, vpitch: 0 });
+  const pointerRef = useRef<{
+    active: boolean;
+    id: number;
+    lastX: number;
+    lastY: number;
+  }>({ active: false, id: -1, lastX: 0, lastY: 0 });
+
+  // Measure stage cleanly via ResizeObserver
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        setBoxSize({ w: r.width, h: r.height });
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const theme = THEMES[state.theme];
+  const cleanText = state.text.trim() || "WE ARE OUTSIDE";
+  const unitCopy = `${cleanText}   ·   `;
+
+  // Chamber geometry derived directly from measured stage
+  const roomW = Math.max(160, Math.round(boxSize.w * (fullscreen ? 0.84 : 0.88)));
+  const roomH = Math.max(
+    90,
+    Math.round(boxSize.h * (fullscreen ? (hudOffsetY !== 0 ? 0.66 : 0.82) : 0.84)),
+  );
+  const baseUnit = Math.min(roomW, roomH);
+  const depthPx = Math.max(120, Math.round(baseUnit * state.depth));
+  const lensPx = Math.max(140, Math.round(baseUnit * state.lens));
+
+  // Font sizing for crisp high-res wall typography
+  const wallFontSize = Math.round(
+    (roomH / Math.max(1, state.bands * 1.15)) * 0.44 * state.size,
+  );
+  const verticalFontSize = Math.round(roomW * 0.088 * state.size);
+
+  // Build orb character slots (1–3 latitude bands wrapping around the ellipsoid)
+  const orbSlots = useMemo(() => {
+    const basePhrase = `${cleanText} · `;
+    // Target ~22–34 glyphs per latitude ring so the text wraps smoothly around 360°
+    let ring = basePhrase;
+    while (ring.length < 22) ring += basePhrase;
+    if (ring.length > 40) ring = ring.slice(0, 40);
+    const chars = Array.from(ring);
+
+    const bandLats =
+      state.bands === 1
+        ? [0]
+        : state.bands === 2
+          ? [-0.34, 0.34]
+          : [-0.52, 0, 0.52];
+
+    const list: { key: string; ch: string; bandIdx: number; lat: number; charIdx: number; ringLen: number }[] = [];
+    bandLats.forEach((lat, bandIdx) => {
+      chars.forEach((ch, charIdx) => {
+        list.push({
+          key: `${bandIdx}-${charIdx}`,
+          ch,
+          bandIdx,
+          lat,
+          charIdx,
+          ringLen: chars.length,
+        });
+      });
+    });
+    return list;
+  }, [cleanText, state.bands]);
+
+  // Unified 60fps rAF loop driving both Chamber marquee walls and Orb curving glyphs + wireframe SVG
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const st = stateRef.current;
+      const { w, h } = sizeRef.current;
+      const rW = Math.max(160, Math.round(w * (fullscreen ? 0.84 : 0.88)));
+      const rH = Math.max(110, Math.round(h * (fullscreen ? 0.78 : 0.84)));
+      const unit = Math.min(rW, rH);
+      const dPx = Math.max(120, Math.round(unit * st.depth));
+
+      if (st.playing) {
+        phaseRef.current += dt * st.speed;
+      }
+
+      /* ── 1. CHAMBER WALL MARQUEES (BOX & 3-WALL WRAP) ── */
+      if (st.space === "box" || st.space === "wrap") {
+        const cycleW = Math.max(80, measureHorizontalRef.current?.offsetWidth ?? 320);
+        const pxPhase = phaseRef.current * 145;
+
+        const setRow = (el: HTMLDivElement | null, shiftPx: number) => {
+          if (!el) return;
+          const wrapped = mod(shiftPx, cycleW);
+          el.style.transform = `translate3d(${(wrapped - cycleW).toFixed(2)}px, 0, 0)`;
+        };
+
+        for (let b = 0; b < st.bands; b++) {
+          const dir = st.bands > 1 && b % 2 === 1 ? -0.82 : 1;
+          const p = pxPhase * dir + b * (cycleW * 0.37);
+
+          if (st.space === "wrap") {
+            // Exact seam-locked 3-wall belt: Left (0..dPx) → Back (dPx..dPx+rW) → Right (dPx+rW..2*dPx+rW)
+            setRow(leftTrackRefs.current[b], p);
+            setRow(backTrackRefs.current[b], p - dPx);
+            setRow(rightTrackRefs.current[b], p - dPx - rW);
+          } else {
+            // Single / tunnel walls: Right streams back→front (+p), Left streams front→back (-p)
+            setRow(rightTrackRefs.current[b], p);
+            setRow(leftTrackRefs.current[b], -p);
+          }
+        }
+
+        // Floor & Ceiling vertical crawl
+        const cycleH = Math.max(60, measureVerticalRef.current?.offsetHeight ?? 200);
+        const vPhase = mod(-phaseRef.current * 95, cycleH);
+        if (floorTrackRef.current) {
+          floorTrackRef.current.style.transform = `translate3d(0, ${(vPhase - cycleH).toFixed(2)}px, 0)`;
+        }
+        if (ceilingTrackRef.current) {
+          const cPhase = mod(phaseRef.current * 95, cycleH);
+          ceilingTrackRef.current.style.transform = `translate3d(0, ${(cPhase - cycleH).toFixed(2)}px, 0)`;
+        }
+      }
+
+      /* ── 2. MORPHABLE GRIDDED ELLIPSOID ORB (OUTSIDE & INSIDE) ── */
+      if (st.space === "orb") {
+        const spin = orbSpinRef.current;
+        if (!pointerRef.current.active) {
+          spin.yaw += spin.vyaw * dt;
+          spin.pitch = clamp(spin.pitch + spin.vpitch * dt, -1.22, 1.22);
+          spin.vyaw *= Math.exp(-3.8 * dt);
+          spin.vpitch *= Math.exp(-3.8 * dt);
+        }
+
+        const isInside = st.orbView === "inside";
+        const yOff = hudOffsetRef.current;
+        const baseR = Math.min(w, h) * (isInside ? 0.56 : yOff !== 0 ? 0.30 : 0.33);
+        const Rx = baseR * st.ellipseX;
+        const Ry = baseR * st.ellipseY;
+        const Rz = baseR * Math.sqrt(st.ellipseX * 0.8 + 0.2);
+
+        // Camera projection synced identically to the CSS stage perspective & perspective-origin
+        const fov = Math.max(Rz * (isInside ? 1.52 : 1.65), unit * st.lens);
+        const zCenter = isInside ? Rz * 0.14 : -baseR * (st.depth - 1.0) * 0.55;
+        const cx = w * 0.5;
+        const cy = h * 0.5 + yOff;
+        const ox = w * st.focusX;
+        const oy = h * st.focusY + yOff;
+
+        const rotX = spin.pitch + (st.tilt * Math.PI) / 180;
+        const rotY = spin.yaw + (st.pan * Math.PI) / 180;
+        const rotZ = -0.09;
+        const Rmat = makeRotMatrix(rotX, rotY, rotZ);
+
+        const project = (p: Vec3) => {
+          const pz = p[2] + zCenter;
+          const denom = Math.max(36, fov - pz);
+          const s = fov / denom;
+          return {
+            x: ox + (cx + p[0] - ox) * s,
+            y: oy + (cy + p[1] - oy) * s,
+            z: pz,
+            s,
+          };
+        };
+
+        // Draw synchronized 3D wireframe latitude & longitude guidelines + yellow focal ring
+        let backD = "";
+        let frontD = "";
+        let focusD = "";
+        let rimD = "";
+
+        if (st.showGrid) {
+          const latCount = Math.max(3, st.gridDivs + 1);
+          const lonCount = Math.max(4, st.gridDivs * 2);
+          const STEPS = 52;
+
+          // Latitude parallels
+          for (let li = 1; li < latCount; li++) {
+            const lat = ((li / latCount) - 0.5) * Math.PI * 0.88;
+            const cLat = Math.cos(lat);
+            const sLat = Math.sin(lat);
+            const isEquator = Math.abs(lat) < 0.08;
+            for (let i = 0; i < STEPS; i++) {
+              const t0 = (i / STEPS) * Math.PI * 2;
+              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
+              const a = mulMat3(Rmat, [Rx * Math.sin(t0) * cLat, Ry * sLat, Rz * Math.cos(t0) * cLat]);
+              const b = mulMat3(Rmat, [Rx * Math.sin(t1) * cLat, Ry * sLat, Rz * Math.cos(t1) * cLat]);
+              const midZ = (a[2] + b[2]) * 0.5;
+              const pa = project(a);
+              const pb = project(b);
+              if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+              const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+              if (isEquator && st.showFocus && !isInside) {
+                focusD += seg;
+              } else if (midZ >= 0) {
+                frontD += seg;
+              } else {
+                backD += seg;
+              }
+            }
+          }
+
+          // Longitude meridians
+          for (let mi = 0; mi < lonCount; mi++) {
+            const lon = (mi / lonCount) * Math.PI;
+            const cLon = Math.cos(lon);
+            const sLon = Math.sin(lon);
+            for (let i = 0; i < STEPS; i++) {
+              const ph0 = (i / STEPS) * Math.PI * 2;
+              const ph1 = ((i + 1) / STEPS) * Math.PI * 2;
+              const a = mulMat3(Rmat, [Rx * Math.sin(ph0) * cLon, Ry * Math.cos(ph0), Rz * Math.sin(ph0) * sLon]);
+              const b = mulMat3(Rmat, [Rx * Math.sin(ph1) * cLon, Ry * Math.cos(ph1), Rz * Math.sin(ph1) * sLon]);
+              const midZ = (a[2] + b[2]) * 0.5;
+              const pa = project(a);
+              const pb = project(b);
+              if (pa.z > fov - 55 || pb.z > fov - 55) continue;
+              const seg = `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+              if (midZ >= 0) frontD += seg;
+              else backD += seg;
+            }
+          }
+        }
+
+        // Yellow Focus Ring: in Inside mode, a glowing inner focal horizon ring at the deep back pole;
+        // in Outside mode, an inner focal core ring (echoing the yellow focus back wall of the Box!)
+        if (st.showFocus) {
+          const STEPS = 56;
+          if (isInside) {
+            const ringZ = -Rz * 0.72;
+            const rScale = Math.sqrt(Math.max(0.05, 1 - 0.72 * 0.72));
+            for (let i = 0; i < STEPS; i++) {
+              const t0 = (i / STEPS) * Math.PI * 2;
+              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
+              const a = mulMat3(Rmat, [Rx * rScale * Math.cos(t0), Ry * rScale * Math.sin(t0), ringZ]);
+              const b = mulMat3(Rmat, [Rx * rScale * Math.cos(t1), Ry * rScale * Math.sin(t1), ringZ]);
+              const pa = project(a);
+              const pb = project(b);
+              focusD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+            }
+          } else {
+            // Subtle inner core focal circle centered in the ellipsoid
+            const coreR = Math.min(Rx, Ry) * 0.34;
+            for (let i = 0; i < STEPS; i++) {
+              const t0 = (i / STEPS) * Math.PI * 2;
+              const t1 = ((i + 1) / STEPS) * Math.PI * 2;
+              const pa = project([coreR * Math.cos(t0), coreR * Math.sin(t0), -Rz * 0.15]);
+              const pb = project([coreR * Math.cos(t1), coreR * Math.sin(t1), -Rz * 0.15]);
+              rimD += `M${pa.x.toFixed(1)},${pa.y.toFixed(1)}L${pb.x.toFixed(1)},${pb.y.toFixed(1)}`;
+            }
+          }
+        }
+
+        if (orbBackGridRef.current) orbBackGridRef.current.setAttribute("d", backD);
+        if (orbFrontGridRef.current) orbFrontGridRef.current.setAttribute("d", frontD);
+        if (orbFocusRingRef.current) orbFocusRingRef.current.setAttribute("d", focusD);
+        if (orbRimRef.current) orbRimRef.current.setAttribute("d", rimD);
+
+        // Position every single letter on the curved 3D ellipsoid surface via exact orthonormal tangent matrix3d!
+        const arcTables = new Map<number, ReturnType<typeof buildEllipseArcTable>>();
+        const getArcTable = (lat: number) => {
+          let t = arcTables.get(lat);
+          if (!t) {
+            const c = Math.cos(lat);
+            t = buildEllipseArcTable(Rx * c, Rz * c, 128);
+            arcTables.set(lat, t);
+          }
+          return t;
+        };
+
+        // Pre-compute tracking density spread around the ring
+        const angularScale = 1 + st.track * 1.4;
+        const surfaceLift = isInside ? 0.985 : 1.018;
+
+        for (let idx = 0; idx < orbGlyphRefs.current.length; idx++) {
+          const span = orbGlyphRefs.current[idx];
+          if (!span) continue;
+          const slot = orbSlots[idx];
+          if (!slot) {
+            span.style.opacity = "0";
+            continue;
+          }
+          if (slot.ch === " ") {
+            span.style.opacity = "0";
+            continue;
+          }
+
+          const lat = slot.lat;
+          const cLat = Math.cos(lat);
+          const sLat = Math.sin(lat);
+          const table = getArcTable(lat);
+
+          // Alternate counter-rotation subtly for multi-band rings; reverse progression on Inside concave back wall so copy reads left-to-right
+          const bandSpeedMul = slot.bandIdx % 2 === 1 ? -0.72 : 1;
+          const baseFrac =
+            (slot.charIdx / slot.ringLen) * clamp(angularScale, 0.72, 1.0) +
+            phaseRef.current * 0.11 * bandSpeedMul +
+            slot.bandIdx * 0.21;
+          const th = thetaForArcFraction(table, isInside ? 0.5 - baseFrac : baseFrac);
+
+          const sTh = Math.sin(th);
+          const cTh = Math.cos(th);
+
+          // Exact ellipsoid point
+          const p0: Vec3 = [
+            Rx * surfaceLift * sTh * cLat,
+            Ry * surfaceLift * sLat,
+            Rz * surfaceLift * cTh * cLat,
+          ];
+
+          // Exact partial derivatives along longitude (dθ) and latitude (dφ)
+          const dTheta: Vec3 = [Rx * cTh * cLat, 0, -Rz * sTh * cLat];
+          const dPhi: Vec3 = [-Rx * sTh * sLat, Ry * cLat, -Rz * cTh * sLat];
+
+          let T0 = normalize3(dTheta);
+          let N0 = normalize3(cross3(T0, dPhi));
+          const B0 = normalize3(cross3(N0, T0));
+
+          // Inside mode faces inward toward the viewer so concave back-wall text reads left-to-right!
+          if (isInside) {
+            T0 = [-T0[0], -T0[1], -T0[2]];
+            N0 = [-N0[0], -N0[1], -N0[2]];
+          }
+
+          const p = mulMat3(Rmat, p0);
+          const T = mulMat3(Rmat, T0);
+          const B = mulMat3(Rmat, B0);
+          const N = mulMat3(Rmat, N0);
+          const pz = p[2] + zCenter;
+
+          // Cull glyphs behind camera in Inside mode
+          if (pz > fov - 65) {
+            span.style.opacity = "0";
+            continue;
+          }
+
+          // Compute depth visibility & atmospheric fog
+          const frontness = clamp((p[2] + Rz) / (2 * Rz), 0, 1);
+          let op = 1;
+          if (isInside) {
+            // In Inside mode, view vector points toward +z, so concave back-wall normals have N[2] > 0!
+            const facing = N[2];
+            if (facing <= -0.08) {
+              op = 0;
+            } else {
+              const edgeFade = clamp((facing + 0.08) / 0.32, 0, 1);
+              // Deeper concave back wall softens with fog; close curved periphery shines bold
+              const depthFade = 1 - st.fog * (1 - frontness) * 0.72;
+              op = edgeFade * depthFade;
+            }
+          } else {
+            // In Outside mode, front hemisphere crisp, far hemisphere visible & attenuated through wireframe!
+            const backFloor = Math.max(0.08, 0.36 * (1 - st.fog * 0.78));
+            op = backFloor + Math.pow(frontness, 1.6) * (1 - backFloor);
+          }
+
+          // High-DPI glyph sharpness: rendered at 2x font-size, scaled down by 0.5x in the tangent plane
+          const glyphScale = 0.5;
+          const m = [
+            T[0] * glyphScale, T[1] * glyphScale, T[2] * glyphScale, 0,
+            B[0] * glyphScale, B[1] * glyphScale, B[2] * glyphScale, 0,
+            N[0],              N[1],              N[2],              0,
+            p[0],              p[1],              pz,                1,
+          ];
+
+          span.style.transform = `translate(-50%, -50%) matrix3d(${m.map((v) => v.toFixed(4)).join(",")})`;
+          span.style.opacity = op.toFixed(3);
+          span.style.zIndex = String(Math.round(500 + pz));
+        }
+      }
+
+      raf = requestAnimationFrame(tick);
+    };
+
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [fullscreen, orbSlots]);
+
+  /* ── Direct Stage Pointer Manipulation (Drag Yellow Focus / Spin Orb) ─── */
+
+  const handlePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      pointerRef.current = {
+        active: true,
+        id: e.pointerId,
+        lastX: e.clientX,
+        lastY: e.clientY,
+      };
+      setDragging(true);
+      if (stateRef.current.space !== "orb") {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const fx = clamp((e.clientX - rect.left) / rect.width, 0.14, 0.86);
+        const fy = clamp((e.clientY - rect.top) / rect.height, 0.14, 0.86);
+        onPatch({ focusX: fx, focusY: fy });
+      }
+    },
+    [onPatch],
+  );
+
+  const handlePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const p = pointerRef.current;
+      if (!p.active || p.id !== e.pointerId) return;
+      const dx = e.clientX - p.lastX;
+      const dy = e.clientY - p.lastY;
+      p.lastX = e.clientX;
+      p.lastY = e.clientY;
+
+      if (stateRef.current.space === "orb") {
+        const spin = orbSpinRef.current;
+        const mul = stateRef.current.orbView === "inside" ? -0.0065 : 0.0075;
+        spin.yaw += dx * mul;
+        spin.pitch = clamp(spin.pitch + dy * mul, -1.22, 1.22);
+        spin.vyaw = dx * mul * 18;
+        spin.vpitch = dy * mul * 18;
+      } else {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const fx = clamp((e.clientX - rect.left) / rect.width, 0.14, 0.86);
+        const fy = clamp((e.clientY - rect.top) / rect.height, 0.14, 0.86);
+        onPatch({ focusX: fx, focusY: fy });
+      }
+    },
+    [onPatch],
+  );
+
+  const handlePointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (pointerRef.current.id === e.pointerId) {
+      pointerRef.current.active = false;
+      setDragging(false);
+    }
+  }, []);
+
+  const handleWheel = useCallback(
+    (e: React.WheelEvent<HTMLDivElement>) => {
+      if (!fullscreen) return;
+      e.preventDefault();
+      const nextLens = clamp(stateRef.current.lens + e.deltaY * 0.0012, 0.48, 2.4);
+      onPatch({ lens: Number(nextLens.toFixed(2)) });
+    },
+    [fullscreen, onPatch],
+  );
+
+  // Determine which walls show text in Box / Wrap mode
+  const showRightText =
+    state.space === "wrap" ||
+    (state.space === "box" && (state.wall === "right" || state.wall === "tunnel"));
+  const showLeftText =
+    state.space === "wrap" ||
+    (state.space === "box" && (state.wall === "left" || state.wall === "tunnel"));
+  const showBackText = state.space === "wrap";
+  const showFloorText =
+    state.space === "box" && (state.wall === "floor" || state.wall === "tunnel");
+  const showCeilingText =
+    state.space === "box" && (state.wall === "ceiling" || state.wall === "tunnel");
+
+  const handleTrackRef = useCallback(
+    (wall: "left" | "back" | "right", b: number, node: HTMLDivElement | null) => {
+      if (wall === "right") rightTrackRefs.current[b] = node;
+      else if (wall === "left") leftTrackRefs.current[b] = node;
+      else backTrackRefs.current[b] = node;
+    },
+    [],
+  );
+
+  const orbBaseR =
+    Math.min(boxSize.w, boxSize.h) *
+    (state.orbView === "inside" ? 0.56 : hudOffsetY !== 0 ? 0.30 : 0.33);
+  const orbFov = Math.max(
+    orbBaseR * Math.sqrt(state.ellipseX * 0.8 + 0.2) * (state.orbView === "inside" ? 1.52 : 1.65),
+    baseUnit * state.lens,
+  );
+  // Rendered at 2× native font-size and scaled down 0.5× in matrix3d for razor-sharp close-up glyphs
+  const orbGlyphFontSize = Math.round(
+    orbBaseR * 0.27 * state.size * 2 * (state.bands === 3 ? 0.78 : state.bands === 2 ? 0.88 : 1),
+  );
+
+  return (
+    <div
+      ref={stageRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+      onWheel={handleWheel}
+      className={`relative select-none overflow-hidden touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"} ${className}`}
+      style={{
+        backgroundColor: theme.stageBg,
+        perspective: `${state.space === "orb" ? Math.round(orbFov) : lensPx}px`,
+        perspectiveOrigin: `${(state.focusX * 100).toFixed(2)}% calc(${(state.focusY * 100).toFixed(2)}% + ${hudOffsetY}px)`,
+      }}
+    >
+      {/* Hidden offscreen rulers for exact sub-pixel seamless marquee loop lengths */}
+      <span
+        ref={measureHorizontalRef}
+        aria-hidden
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-pre"
+        style={{
+          fontSize: `${wallFontSize}px`,
+          fontWeight: 700,
+          letterSpacing: `${state.track}em`,
+          lineHeight: 0.94,
+        }}
+      >
+        {unitCopy}
+      </span>
+      <div
+        ref={measureVerticalRef}
+        aria-hidden
+        className="pointer-events-none invisible absolute left-0 top-0 text-center uppercase"
+        style={{
+          width: `${roomW * 0.88}px`,
+          fontSize: `${verticalFontSize}px`,
+          fontWeight: 700,
+          letterSpacing: `${state.track}em`,
+          lineHeight: 1.15,
+          paddingBottom: `${Math.round(verticalFontSize * 0.55)}px`,
+        }}
+      >
+        {cleanText}
+      </div>
+
+      {/* ── SPACE 1 & 2: REAL CSS PRESERVE-3D GRIDDED PERSPECTIVE CHAMBER ── */}
+      {(state.space === "box" || state.space === "wrap") && (
+        <div
+          className="pointer-events-none absolute left-1/2 h-0 w-0"
+          style={{
+            top: `calc(50% + ${hudOffsetY}px)`,
+            transformStyle: "preserve-3d",
+            transform: `rotateX(${state.tilt.toFixed(1)}deg) rotateY(${state.pan.toFixed(1)}deg)`,
+          }}
+        >
+          {/* BACK WALL — YELLOW FOCUS PLANE (z = -depthPx) */}
           <div
-            data-part="lcd"
-            className="flex h-[2.5em] min-w-0 flex-1 items-center gap-[0.48em] rounded-[0.7em] px-[0.55em] text-(--device-lcd-ink) [background:var(--device-lcd)] shadow-(--device-lcd-edge) has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-(--focus)"
+            className="absolute left-1/2 top-1/2 overflow-hidden"
+            style={{
+              width: `${roomW}px`,
+              height: `${roomH}px`,
+              marginLeft: `${-roomW / 2}px`,
+              marginTop: `${-roomH / 2}px`,
+              transform: `translate3d(0, 0, ${-depthPx}px)`,
+              backgroundColor: state.showFocus ? theme.focusFill : "transparent",
+              boxShadow: state.showFocus
+                ? `inset 0 0 0 2.5px ${theme.focusStroke}, ${theme.focusGlow}`
+                : state.showGrid
+                  ? `inset 0 0 0 1.25px ${theme.frameStroke}`
+                  : "none",
+            }}
           >
+            <WallGridSvg
+              divs={state.gridDivs}
+              stroke={state.showFocus ? "rgba(234, 179, 8, 0.22)" : theme.gridBackStroke}
+              frameStroke={theme.frameStroke}
+              showGrid={state.showGrid}
+              isBack
+            />
+            {/* Focus reticle ticks in the corners of the yellow focal wall */}
+            {state.showFocus && (
+              <svg
+                aria-hidden
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 h-full w-full"
+              >
+                <line
+                  x1={47}
+                  y1={50}
+                  x2={53}
+                  y2={50}
+                  stroke={theme.focusStroke}
+                  strokeWidth={1.2}
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.7}
+                />
+                <line
+                  x1={50}
+                  y1={46}
+                  x2={50}
+                  y2={54}
+                  stroke={theme.focusStroke}
+                  strokeWidth={1.2}
+                  vectorEffect="non-scaling-stroke"
+                  opacity={0.7}
+                />
+              </svg>
+            )}
+            {showBackText && (
+              <WallMarquee
+                wall="back"
+                bands={state.bands}
+                unitCopy={unitCopy}
+                wallFontSize={wallFontSize}
+                track={state.track}
+                fog={state.fog}
+                fogDirection="none"
+                textInk={theme.textInk}
+                bandWash={theme.bandWash}
+                fogRgb={theme.fogRgb}
+                onTrackRef={handleTrackRef}
+              />
+            )}
+          </div>
+
+          {/* RIGHT RECEDING WALL (exact IMG_1184.png wall: tiny at back → huge at front) */}
+          <div
+            className="absolute left-1/2 top-1/2 overflow-hidden"
+            style={{
+              width: `${depthPx}px`,
+              height: `${roomH}px`,
+              marginLeft: `${-depthPx / 2}px`,
+              marginTop: `${-roomH / 2}px`,
+              transform: `translate3d(${roomW / 2}px, 0, ${-depthPx / 2}px) rotateY(-90deg)`,
+              backgroundColor: theme.wallSide,
+              backfaceVisibility: "hidden",
+            }}
+          >
+            <WallGridSvg
+              divs={state.gridDivs}
+              stroke={theme.gridStroke}
+              frameStroke={theme.frameStroke}
+              showGrid={state.showGrid}
+            />
+            {showRightText && (
+              <WallMarquee
+                wall="right"
+                bands={state.bands}
+                unitCopy={unitCopy}
+                wallFontSize={wallFontSize}
+                track={state.track}
+                fog={state.fog}
+                fogDirection="to right"
+                textInk={theme.textInk}
+                bandWash={theme.bandWash}
+                fogRgb={theme.fogRgb}
+                onTrackRef={handleTrackRef}
+              />
+            )}
+          </div>
+
+          {/* LEFT RECEDING WALL (huge at front → tiny at back) */}
+          <div
+            className="absolute left-1/2 top-1/2 overflow-hidden"
+            style={{
+              width: `${depthPx}px`,
+              height: `${roomH}px`,
+              marginLeft: `${-depthPx / 2}px`,
+              marginTop: `${-roomH / 2}px`,
+              transform: `translate3d(${-roomW / 2}px, 0, ${-depthPx / 2}px) rotateY(90deg)`,
+              backgroundColor: theme.wallSide,
+              backfaceVisibility: "hidden",
+            }}
+          >
+            <WallGridSvg
+              divs={state.gridDivs}
+              stroke={theme.gridStroke}
+              frameStroke={theme.frameStroke}
+              showGrid={state.showGrid}
+            />
+            {showLeftText && (
+              <WallMarquee
+                wall="left"
+                bands={state.bands}
+                unitCopy={unitCopy}
+                wallFontSize={wallFontSize}
+                track={state.track}
+                fog={state.fog}
+                fogDirection="to left"
+                textInk={theme.textInk}
+                bandWash={theme.bandWash}
+                fogRgb={theme.fogRgb}
+                onTrackRef={handleTrackRef}
+              />
+            )}
+          </div>
+
+          {/* FLOOR WALL (Star Wars crawl inside the gridded box!) */}
+          <div
+            className="absolute left-1/2 top-1/2 overflow-hidden"
+            style={{
+              width: `${roomW}px`,
+              height: `${depthPx}px`,
+              marginLeft: `${-roomW / 2}px`,
+              marginTop: `${-depthPx / 2}px`,
+              transform: `translate3d(0, ${roomH / 2}px, ${-depthPx / 2}px) rotateX(90deg)`,
+              backgroundColor: theme.wallFloor,
+              backfaceVisibility: "hidden",
+            }}
+          >
+            <WallGridSvg
+              divs={state.gridDivs}
+              stroke={theme.gridStroke}
+              frameStroke={theme.frameStroke}
+              showGrid={state.showGrid}
+            />
+            {showFloorText && (
+              <>
+                <div
+                  className="pointer-events-none absolute inset-0 flex justify-center overflow-hidden"
+                  style={{ background: theme.bandWash }}
+                >
+                  <div
+                    ref={floorTrackRef}
+                    className="flex flex-col items-center will-change-transform"
+                    style={{
+                      width: `${roomW * 0.88}px`,
+                      color: theme.textInk,
+                      fontSize: `${verticalFontSize}px`,
+                      fontWeight: 700,
+                      letterSpacing: `${state.track}em`,
+                      lineHeight: 1.15,
+                    }}
+                  >
+                    {Array.from({ length: 14 }, (_, k) => (
+                      <div
+                        key={k}
+                        className="w-full text-center uppercase"
+                        style={{ paddingBottom: `${Math.round(verticalFontSize * 0.55)}px` }}
+                      >
+                        {cleanText}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {state.fog > 0.01 && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background: `linear-gradient(to bottom, rgba(${theme.fogRgb}, ${(state.fog * 0.78).toFixed(2)}) 0%, rgba(${theme.fogRgb}, 0) 64%)`,
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          {/* CEILING WALL */}
+          <div
+            className="absolute left-1/2 top-1/2 overflow-hidden"
+            style={{
+              width: `${roomW}px`,
+              height: `${depthPx}px`,
+              marginLeft: `${-roomW / 2}px`,
+              marginTop: `${-depthPx / 2}px`,
+              transform: `translate3d(0, ${-roomH / 2}px, ${-depthPx / 2}px) rotateX(-90deg)`,
+              backgroundColor: theme.wallCeiling,
+              backfaceVisibility: "hidden",
+            }}
+          >
+            <WallGridSvg
+              divs={state.gridDivs}
+              stroke={theme.gridStroke}
+              frameStroke={theme.frameStroke}
+              showGrid={state.showGrid}
+            />
+            {showCeilingText && (
+              <>
+                <div
+                  className="pointer-events-none absolute inset-0 flex justify-center overflow-hidden"
+                  style={{ background: theme.bandWash }}
+                >
+                  <div
+                    ref={ceilingTrackRef}
+                    className="flex flex-col items-center will-change-transform"
+                    style={{
+                      width: `${roomW * 0.88}px`,
+                      color: theme.textInk,
+                      fontSize: `${verticalFontSize}px`,
+                      fontWeight: 700,
+                      letterSpacing: `${state.track}em`,
+                      lineHeight: 1.15,
+                    }}
+                  >
+                    {Array.from({ length: 14 }, (_, k) => (
+                      <div
+                        key={k}
+                        className="w-full text-center uppercase"
+                        style={{ paddingBottom: `${Math.round(verticalFontSize * 0.55)}px` }}
+                      >
+                        {cleanText}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                {state.fog > 0.01 && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-0"
+                    style={{
+                      background: `linear-gradient(to top, rgba(${theme.fogRgb}, ${(state.fog * 0.78).toFixed(2)}) 0%, rgba(${theme.fogRgb}, 0) 64%)`,
+                    }}
+                  />
+                )}
+              </>
+            )}
+          </div>
+
+          {/* OUTER FRONT FRAME OUTLINE (z = 0) */}
+          {state.showGrid && (
+            <div
+              className="pointer-events-none absolute left-1/2 top-1/2"
+              style={{
+                width: `${roomW}px`,
+                height: `${roomH}px`,
+                marginLeft: `${-roomW / 2}px`,
+                marginTop: `${-roomH / 2}px`,
+                transform: "translate3d(0, 0, 0)",
+                boxShadow: `inset 0 0 0 1.5px ${theme.frameStroke}`,
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* ── SPACE 3: MORPHABLE GRIDDED ELLIPSOID ORB (OUTSIDE & INSIDE) ── */}
+      {state.space === "orb" && (
+        <>
+          {/* Synchronized 3D-projected SVG wireframe guidelines + yellow focus horizon */}
+          <svg
+            aria-hidden
+            className="pointer-events-none absolute inset-0 h-full w-full"
+            style={{ zIndex: 2 }}
+          >
+            <path
+              ref={orbBackGridRef}
+              fill="none"
+              stroke={theme.gridBackStroke}
+              strokeWidth={1}
+              strokeDasharray="3 3.5"
+            />
+            <path
+              ref={orbRimRef}
+              fill={theme.focusFill}
+              stroke={theme.focusStroke}
+              strokeWidth={1.6}
+              strokeDasharray="4 3"
+            />
+            <path
+              ref={orbFrontGridRef}
+              fill="none"
+              stroke={theme.gridStroke}
+              strokeWidth={1.15}
+            />
+            <path
+              ref={orbFocusRingRef}
+              fill="none"
+              stroke={theme.focusStroke}
+              strokeWidth={2.2}
+            />
+          </svg>
+
+          {/* True 3D per-character tangent-plane glyphs curving directly onto the ellipsoid */}
+          <div
+            className="pointer-events-none absolute left-1/2 h-0 w-0"
+            style={{ top: `calc(50% + ${hudOffsetY}px)`, transformStyle: "preserve-3d", zIndex: 4 }}
+          >
+            {orbSlots.map((slot, i) => (
+              <span
+                key={slot.key}
+                ref={(node) => {
+                  orbGlyphRefs.current[i] = node;
+                }}
+                className="absolute left-0 top-0 inline-block whitespace-pre will-change-transform"
+                style={{
+                  color: theme.textInk,
+                  fontSize: `${orbGlyphFontSize}px`,
+                  fontWeight: 700,
+                  lineHeight: 1,
+                  backfaceVisibility: state.orbView === "inside" ? "hidden" : "visible",
+                }}
+              >
+                {slot.ch}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * FULL-PAGE STANDALONE PLAYGROUND (/title-crawl)
+ *
+ * Breaks out of the player plate: full-viewport 3D stage, direct yellow focus
+ * drag, morphable eclipse orb (outside & inside), live palette switching,
+ * collapsible tactile dock, and keyboard shortcuts (Space, H, R).
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+function SliderControl({
+  label,
+  value,
+  min,
+  max,
+  step,
+  display,
+  onChange,
+  theme,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  display: string;
+  onChange: (v: number) => void;
+  theme: ThemeTokens;
+}) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-wider">
+        <span style={{ color: theme.uiMuted }}>{label}</span>
+        <span className="tabular-nums font-medium" style={{ color: theme.uiInk }}>
+          {display}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(e) => onChange(parseFloat(e.target.value))}
+        className="h-1.5 w-full cursor-pointer appearance-none rounded-full"
+        style={{
+          background: theme.uiBorder,
+          accentColor: theme.focusStroke,
+        }}
+      />
+    </label>
+  );
+}
+
+export function TitleCrawlFullscreen() {
+  const [state, setState] = useState<PlaygroundState>(INITIAL_STATE);
+  const [dockTab, setDockTab] = useState<"space" | "type">("space");
+  const [showHud, setShowHud] = useState(true);
+  const inputId = useId();
+
+  const patch = useCallback((p: Partial<PlaygroundState>) => {
+    setState((prev) => ({ ...prev, ...p }));
+  }, []);
+
+  const selectSpace = useCallback((space: SpaceMode) => {
+    play("press");
+    setState((prev) => {
+      if (space === "wrap") {
+        return { ...prev, space, focusX: 0.5, focusY: 0.5, pan: 0, tilt: 0 };
+      }
+      if (space === "box") {
+        const [fx, fy] = WALL_FOCUS_DEFAULTS[prev.wall];
+        return { ...prev, space, focusX: fx, focusY: fy };
+      }
+      return { ...prev, space, focusX: 0.5, focusY: 0.5 };
+    });
+  }, []);
+
+  const selectWall = useCallback((wall: WallFace) => {
+    play("press");
+    const [fx, fy] = WALL_FOCUS_DEFAULTS[wall];
+    setState((prev) => ({ ...prev, space: "box", wall, focusX: fx, focusY: fy }));
+  }, []);
+
+  // Keyboard shortcuts: Space (play/pause), H (hide/show HUD), R (reset)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        play("press");
+        setState((prev) => ({ ...prev, playing: !prev.playing }));
+      } else if (e.key === "h" || e.key === "H") {
+        setShowHud((v) => !v);
+      } else if (e.key === "r" || e.key === "R") {
+        play("press");
+        setState((prev) => ({ ...INITIAL_STATE, text: prev.text, theme: prev.theme }));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const theme = THEMES[state.theme];
+
+  const pillClass =
+    "cursor-pointer rounded-md px-2.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-opacity hover:opacity-90";
+
+  const pillStyle = (active: boolean) => ({
+    background: active ? theme.uiPillActiveBg : "transparent",
+    color: active ? theme.uiPillActiveInk : theme.uiMuted,
+    border: `1px solid ${active ? theme.uiPillActiveBg : theme.uiBorder}`,
+  });
+
+  const modeCaption =
+    state.space === "box"
+      ? `Box · ${state.wall} wall · drag yellow focus`
+      : state.space === "wrap"
+        ? "Wrap · left → back → right · drag yellow focus"
+        : `Orb · ${state.orbView} · drag to spin`;
+
+  return (
+    <main
+      className="fixed inset-0 overflow-hidden"
+      style={{ backgroundColor: theme.stageBg, color: theme.uiInk }}
+    >
+      {/* Full-bleed 3D Stage */}
+      <PerspectiveStage
+        state={state}
+        onPatch={patch}
+        fullscreen
+        hudOffsetY={showHud ? -46 : 0}
+        className="h-full w-full"
+      />
+
+      {/* Top Floating Bar */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-wrap items-center justify-between gap-2 p-4 sm:p-5">
+        <div
+          className="pointer-events-auto flex items-center gap-3 rounded-xl px-3.5 py-2 backdrop-blur-md"
+          style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
+        >
+          <Link
+            href="/c/title-crawl"
+            className="font-mono text-xs transition-opacity hover:opacity-70"
+            style={{ color: theme.uiMuted }}
+          >
+            ← Study
+          </Link>
+          <span aria-hidden className="h-3.5 w-px" style={{ background: theme.uiBorder }} />
+          <div className="flex items-center gap-2">
             <span
               aria-hidden
-              data-part="chip"
-              className="inline-flex shrink-0 items-center gap-[0.3em] rounded-[0.4em] bg-white px-[0.4em] py-[0.22em] text-black"
-            >
-              {chipState === "hold" ? (
-                <span className="inline-flex items-center gap-[0.14em]">
-                  <span className="h-[0.5em] w-[0.15em] rounded-[0.06em] bg-black drawn:bg-(--device-draw-ink)!" />
-                  <span className="h-[0.5em] w-[0.15em] rounded-[0.06em] bg-black drawn:bg-(--device-draw-ink)!" />
-                </span>
-              ) : (
-                <span
-                  className={cx(
-                    "size-[0.5em] rounded-full",
-                    chipState === "run"
-                      ? "animate-pulse bg-(--device-rec) drawn:bg-(--device-rec)!"
-                      : "bg-(--device-hold) drawn:bg-(--device-draw-ink)!",
-                  )}
-                />
-              )}
-              <span className="text-[0.56em] font-semibold uppercase leading-none tracking-[0.02em]">{chipLabel}</span>
-            </span>
-
-            <input
-              type="text"
-              data-quiet
-              value={text}
-              maxLength={140}
-              spellCheck={false}
-              aria-label="Crawl text"
-              placeholder="Type a line…"
-              onFocus={claimHand}
-              onChange={(e) => {
-                claimHand();
-                setText(e.target.value);
-                play("tick", { gain: 0.3, pitch: detentPitch() });
-              }}
-              className="min-w-0 flex-1 select-text bg-transparent text-[0.86em] font-light leading-none tracking-[-0.01em] text-(--device-lcd-ink) placeholder:text-(--device-lcd-dim) outline-none"
+              className="inline-block h-2 w-2 rounded-full"
+              style={{ background: theme.focusStroke }}
             />
+            <span className="text-xs font-medium tracking-tight" style={{ color: theme.uiInk }}>
+              Perspective Playground
+            </span>
           </div>
+          <span
+            className="hidden font-mono text-[10px] uppercase tracking-wider sm:inline"
+            style={{ color: theme.uiMuted }}
+          >
+            {modeCaption}
+          </span>
+        </div>
 
-          <div role="radiogroup" aria-label="Perspective preset" className="flex shrink-0 items-stretch gap-[0.35em]">
-            {PRESETS.map((p, i) => {
-              const active = preset === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  aria-label={`${p.label} preset`}
-                  title={p.label}
-                  tabIndex={active ? 0 : -1}
-                  data-preset-key={i}
-                  data-sound="key"
-                  data-part="key"
-                  onPointerDown={(e) => e.button === 0 && focusQuietly(e.currentTarget)}
-                  onClick={() => recall(p.id, true)}
-                  onKeyDown={(e) => onPresetKeyDown(e, i)}
-                  className="group/key w-[2.45em] rounded-[0.7em] outline-offset-2"
-                >
-                  <span className="relative flex h-full flex-col items-center justify-center rounded-[0.7em] text-(--device-key-ink) [background:var(--device-key-face)] shadow-(--device-key-shadow) transition-[transform,box-shadow] duration-(--duration-exit) ease-out group-active/key:translate-y-[2px] group-active/key:shadow-(--device-key-shadow-pressed) group-active/key:duration-75">
-                    <span
-                      aria-hidden
-                      data-part="light"
-                      className={cx(
-                        "absolute inset-x-[28%] top-[0.34em] h-[0.2em] rounded-full transition-[background-color]",
-                        active
-                          ? "bg-(--device-meter-on) duration-0 drawn:bg-(--device-draw-ink)!"
-                          : "bg-(--device-meter-off) duration-(--duration-exit)",
-                      )}
-                    />
-                    <span
-                      aria-hidden
-                      data-part="lettering"
-                      className="mt-[0.42em] grid place-items-center [filter:var(--device-engrave-glyph)] drawn:filter-none!"
-                    >
-                      <PresetGlyph id={p.id} />
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
+        <div
+          className="pointer-events-auto flex flex-wrap items-center gap-1.5 rounded-xl p-1.5 backdrop-blur-md"
+          style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
+        >
+          {(["blueprint", "obsidian", "slate"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              onClick={() => {
+                play("tick");
+                patch({ theme: t });
+              }}
+              className={pillClass}
+              style={pillStyle(state.theme === t)}
+            >
+              {THEMES[t].label}
+            </button>
+          ))}
+          <span aria-hidden className="mx-0.5 h-4 w-px" style={{ background: theme.uiBorder }} />
           <button
             type="button"
-            data-sound="key"
-            data-part="key"
-            aria-label={playing ? "Pause crawl" : "Play crawl"}
-            aria-pressed={!playing}
-            onPointerDown={(e) => e.button === 0 && focusQuietly(e.currentTarget)}
-            onClick={togglePlay}
-            className="group/key w-[2.45em] shrink-0 rounded-[0.7em] outline-offset-2"
+            onClick={() => {
+              play("press");
+              patch({ showGrid: !state.showGrid });
+            }}
+            className={pillClass}
+            style={pillStyle(state.showGrid)}
           >
-            <span className="grid h-full place-items-center rounded-[0.7em] text-(--device-key-ink) [background:var(--device-key-face)] shadow-(--device-key-shadow) transition-[transform,box-shadow] duration-(--duration-exit) ease-out group-active/key:translate-y-[2px] group-active/key:shadow-(--device-key-shadow-pressed) group-active/key:duration-75">
-              <span
-                aria-hidden
-                data-part="lettering"
-                className="grid place-items-center [filter:var(--device-engrave-glyph)] drawn:filter-none!"
-              >
-                {playing ? (
-                  <svg viewBox="0 0 12 12" className="size-[0.82em] fill-current">
-                    <rect x="2.2" y="2" width="2.6" height="8" rx="0.6" />
-                    <rect x="7.2" y="2" width="2.6" height="8" rx="0.6" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 12 12" className="size-[0.82em] translate-x-[0.05em] fill-current">
-                    <path d="M3 2.1L10.2 6L3 9.9Z" />
-                  </svg>
-                )}
-              </span>
-            </span>
+            Grid
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              play("press");
+              patch({ showFocus: !state.showFocus });
+            }}
+            className={pillClass}
+            style={{
+              background: state.showFocus ? theme.focusStroke : "transparent",
+              color: state.showFocus ? "#141416" : theme.uiMuted,
+              border: `1px solid ${state.showFocus ? theme.focusStroke : theme.uiBorder}`,
+            }}
+          >
+            Focus
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              play("press");
+              setState((prev) => ({ ...INITIAL_STATE, text: prev.text, theme: prev.theme }));
+            }}
+            className={pillClass}
+            style={pillStyle(false)}
+            title="Reset view (R)"
+          >
+            Reset
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowHud((v) => !v)}
+            className={pillClass}
+            style={pillStyle(!showHud)}
+            title="Toggle controls (H)"
+          >
+            {showHud ? "Hide" : "Controls"}
           </button>
         </div>
+      </header>
 
-        {/* Four motorized rotary knobs for Depth, Tilt, Turn and Roll. */}
-        <div className="mt-[0.65em] grid grid-cols-4 gap-[0.35em]">
-          {KNOBS.map((spec) => (
-            <DialKnob
-              key={spec.key}
-              spec={spec}
-              value={values[spec.key]}
-              canMotorSound={() => touched.current || hostTransport(rootRef.current) === "play"}
-              onLive={(liveVal) => {
-                liveRef.current[spec.key] = liveVal;
-                syncRef.current();
-              }}
-              onChange={(nextVal) => {
-                claimHand();
-                timers.current.forEach(clearTimeout);
-                timers.current = [];
-                setEdited(true);
-                liveRef.current[spec.key] = nextVal;
-                setValues((prev) => ({ ...prev, [spec.key]: nextVal }));
-              }}
-            />
-          ))}
+      {/* Bottom Floating Tactile Studio Dock */}
+      {showHud && (
+        <section
+          aria-label="Perspective controls"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex justify-center p-3 sm:p-5"
+        >
+          <div
+            className="pointer-events-auto w-full max-w-4xl space-y-3 rounded-2xl p-3.5 shadow-xl backdrop-blur-md sm:p-4"
+            style={{ background: theme.uiBg, border: `1px solid ${theme.uiBorder}` }}
+          >
+            {/* Row 1: Live Text Input + Space Switcher + Contextual Mode Pills */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                className="flex min-w-[200px] flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5"
+                style={{
+                  background: state.theme === "obsidian" ? "rgba(255,255,255,0.06)" : "rgba(20,20,22,0.05)",
+                  border: `1px solid ${theme.uiBorder}`,
+                }}
+              >
+                <span
+                  aria-hidden
+                  className="inline-block h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: theme.textInk }}
+                />
+                <label htmlFor={inputId} className="sr-only">
+                  Stage text
+                </label>
+                <input
+                  id={inputId}
+                  type="text"
+                  value={state.text}
+                  onChange={(e) => patch({ text: e.target.value })}
+                  placeholder="Type anything..."
+                  maxLength={64}
+                  className="w-full bg-transparent font-mono text-xs uppercase tracking-wider outline-none"
+                  style={{ color: theme.uiInk }}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  play("press");
+                  patch({ playing: !state.playing });
+                }}
+                className={pillClass}
+                style={pillStyle(!state.playing)}
+                title="Play / Pause (Space)"
+              >
+                {state.playing ? "Pause" : "Play"}
+              </button>
+
+              {/* Space Selector */}
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ["box", "Box"],
+                    ["wrap", "3-Wall Wrap"],
+                    ["orb", "Orb"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => selectSpace(id)}
+                    className={pillClass}
+                    style={pillStyle(state.space === id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Contextual Sub-Bar: Wall Face OR Orb Outside/Inside + Morph Presets + Tab Switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-y py-2" style={{ borderColor: theme.uiBorder }}>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {state.space === "box" && (
+                  <>
+                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                      Wall
+                    </span>
+                    {(
+                      [
+                        ["right", "Right"],
+                        ["floor", "Floor"],
+                        ["left", "Left"],
+                        ["ceiling", "Ceiling"],
+                        ["tunnel", "All 4"],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => selectWall(id)}
+                        className={pillClass}
+                        style={pillStyle(state.wall === id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </>
+                )}
+
+                {state.space === "wrap" && (
+                  <span className="font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                    Continuous 3-wall belt · Left wall → 90° yellow focus back wall → Right wall
+                  </span>
+                )}
+
+                {state.space === "orb" && (
+                  <>
+                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                      View
+                    </span>
+                    {(["outside", "inside"] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => {
+                          play("press");
+                          patch({ orbView: v });
+                        }}
+                        className={pillClass}
+                        style={pillStyle(state.orbView === v)}
+                      >
+                        {v}
+                      </button>
+                    ))}
+                    <span aria-hidden className="mx-1 h-4 w-px" style={{ background: theme.uiBorder }} />
+                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wider" style={{ color: theme.uiMuted }}>
+                      Morph
+                    </span>
+                    {ORB_PRESETS.map((p) => {
+                      const active =
+                        Math.abs(state.ellipseX - p.ellipseX) < 0.06 &&
+                        Math.abs(state.ellipseY - p.ellipseY) < 0.06;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            play("tick");
+                            patch({ ellipseX: p.ellipseX, ellipseY: p.ellipseY });
+                          }}
+                          className={pillClass}
+                          style={pillStyle(active)}
+                        >
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    play("tick");
+                    setDockTab("space");
+                  }}
+                  className={pillClass}
+                  style={pillStyle(dockTab === "space")}
+                >
+                  Space &amp; Morph
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    play("tick");
+                    setDockTab("type");
+                  }}
+                  className={pillClass}
+                  style={pillStyle(dockTab === "type")}
+                >
+                  Type &amp; Motion
+                </button>
+              </div>
+            </div>
+
+            {/* Row 2: Live Parameter Sliders */}
+            {dockTab === "space" ? (
+              <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-5">
+                <SliderControl
+                  label="Depth"
+                  value={state.depth}
+                  min={0.45}
+                  max={2.8}
+                  step={0.05}
+                  display={`${state.depth.toFixed(2)}×`}
+                  onChange={(depth) => patch({ depth })}
+                  theme={theme}
+                />
+                <SliderControl
+                  label="Lens"
+                  value={state.lens}
+                  min={0.48}
+                  max={2.2}
+                  step={0.02}
+                  display={`${Math.round(state.lens * 35)} mm`}
+                  onChange={(lens) => patch({ lens })}
+                  theme={theme}
+                />
+                {state.space === "orb" ? (
+                  <>
+                    <SliderControl
+                      label="Ellipse X"
+                      value={state.ellipseX}
+                      min={0.45}
+                      max={1.85}
+                      step={0.02}
+                      display={`${state.ellipseX.toFixed(2)}×`}
+                      onChange={(ellipseX) => patch({ ellipseX })}
+                      theme={theme}
+                    />
+                    <SliderControl
+                      label="Ellipse Y"
+                      value={state.ellipseY}
+                      min={0.35}
+                      max={1.45}
+                      step={0.02}
+                      display={`${state.ellipseY.toFixed(2)}×`}
+                      onChange={(ellipseY) => patch({ ellipseY })}
+                      theme={theme}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <SliderControl
+                      label="Pan"
+                      value={state.pan}
+                      min={-35}
+                      max={35}
+                      step={1}
+                      display={`${state.pan > 0 ? "+" : ""}${state.pan}°`}
+                      onChange={(pan) => patch({ pan })}
+                      theme={theme}
+                    />
+                    <SliderControl
+                      label="Tilt"
+                      value={state.tilt}
+                      min={-30}
+                      max={30}
+                      step={1}
+                      display={`${state.tilt > 0 ? "+" : ""}${state.tilt}°`}
+                      onChange={(tilt) => patch({ tilt })}
+                      theme={theme}
+                    />
+                  </>
+                )}
+                <SliderControl
+                  label="Grid"
+                  value={state.gridDivs}
+                  min={2}
+                  max={8}
+                  step={1}
+                  display={`${state.gridDivs}×${state.gridDivs}`}
+                  onChange={(gridDivs) => patch({ gridDivs })}
+                  theme={theme}
+                />
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-5">
+                <SliderControl
+                  label="Speed"
+                  value={state.speed}
+                  min={-2.2}
+                  max={3.0}
+                  step={0.05}
+                  display={
+                    Math.abs(state.speed) < 0.04
+                      ? "Freeze"
+                      : `${state.speed < 0 ? "−" : "+"}${Math.abs(state.speed).toFixed(2)}×`
+                  }
+                  onChange={(speed) => patch({ speed })}
+                  theme={theme}
+                />
+                <SliderControl
+                  label="Size"
+                  value={state.size}
+                  min={0.55}
+                  max={1.65}
+                  step={0.02}
+                  display={`${Math.round(state.size * 100)}%`}
+                  onChange={(size) => patch({ size })}
+                  theme={theme}
+                />
+                <SliderControl
+                  label="Tracking"
+                  value={state.track}
+                  min={-0.04}
+                  max={0.26}
+                  step={0.01}
+                  display={`${state.track >= 0 ? "+" : "−"}${Math.abs(state.track).toFixed(2)}em`}
+                  onChange={(track) => patch({ track })}
+                  theme={theme}
+                />
+                <SliderControl
+                  label="Bands"
+                  value={state.bands}
+                  min={1}
+                  max={3}
+                  step={1}
+                  display={`${state.bands} ${state.bands === 1 ? "row" : "rows"}`}
+                  onChange={(bands) => patch({ bands })}
+                  theme={theme}
+                />
+                <SliderControl
+                  label="Depth Fog"
+                  value={state.fog}
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  display={`${Math.round(state.fog * 100)}%`}
+                  onChange={(fog) => patch({ fog })}
+                  theme={theme}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}
+
+/* ───────────────────────────────────────────────────────────────────────────
+ * COMPACT STUDY VIEW (Rendered inside Slab Player & /c/title-crawl)
+ *
+ * Keeps the study plate clean, passes anatomy/fit checks, shares the exact
+ * same 3D PerspectiveStage engine (gridded chamber, yellow focus, wall text,
+ * morphable orb), and links directly to the full-page studio at /title-crawl.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+export default function TitleCrawlDemo() {
+  const [state, setState] = useState<PlaygroundState>(INITIAL_STATE);
+  const [bank, setBank] = useState<"space" | "type">("space");
+  const inputId = useId();
+
+  const patch = useCallback((p: Partial<PlaygroundState>) => {
+    setState((prev) => ({ ...prev, ...p }));
+  }, []);
+
+  const selectSpace = (space: SpaceMode) => {
+    play("press");
+    if (space === "box") {
+      const [fx, fy] = WALL_FOCUS_DEFAULTS[state.wall];
+      patch({ space, focusX: fx, focusY: fy });
+    } else {
+      patch({ space, focusX: 0.5, focusY: 0.5 });
+    }
+  };
+
+  return (
+    <div
+      data-part="plate"
+      className="relative mx-auto w-full max-w-[490px] rounded-[16px] bg-[image:var(--device-body)] p-2.5 shadow-[var(--device-body-edge)] sm:p-3"
+    >
+      <div className="device-grain pointer-events-none absolute inset-0 rounded-[inherit]" />
+
+      {/* 3D Perspective Chamber / Morphable Orb Stage */}
+      <div
+        data-part="bezel"
+        className="relative overflow-hidden rounded-[10px] bg-[var(--device-rim)] p-1 shadow-[var(--device-rim-edge)]"
+      >
+        <div
+          data-part="screen"
+          className="relative h-[132px] w-full overflow-hidden rounded-[7px] sm:h-[140px]"
+        >
+          <PerspectiveStage state={state} onPatch={patch} className="h-full w-full" />
+        </div>
+        <div
+          data-part="glass"
+          aria-hidden
+          className="pointer-events-none absolute inset-1 rounded-[7px] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]"
+        />
+      </div>
+
+      {/* Live Text LCD + Space / Bank / Full-Page Keys (one tight row) */}
+      <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1">
+        <div
+          data-part="lcd"
+          className="flex min-w-[110px] flex-1 items-center gap-1.5 rounded-[6px] bg-[image:var(--device-lcd)] px-2 py-1 shadow-[var(--device-lcd-edge)] has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-[var(--focus)]"
+        >
+          <span
+            data-part="light"
+            aria-hidden
+            className="h-1.5 w-1.5 shrink-0 rounded-full"
+            style={{
+              backgroundColor: state.playing ? "var(--device-rec)" : "var(--device-meter-off)",
+            }}
+          />
+          <label htmlFor={inputId} className="sr-only">
+            Crawl text
+          </label>
+          <input
+            id={inputId}
+            data-quiet
+            type="text"
+            value={state.text}
+            onChange={(e) => patch({ text: e.target.value })}
+            maxLength={56}
+            className="w-full bg-transparent font-mono text-[10px] uppercase tracking-wider text-[var(--device-lcd-ink)] outline-none placeholder:opacity-40"
+            placeholder="TYPE TEXT"
+          />
         </div>
 
-        <span role="status" aria-live="polite" className="sr-only">
-          {announcement}
-        </span>
+        {(
+          [
+            ["box", "Box"],
+            ["wrap", "Wrap"],
+            ["orb", "Orb"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            data-part="key"
+            type="button"
+            onClick={() => selectSpace(id)}
+            aria-pressed={state.space === id}
+            className="cursor-pointer rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+          >
+            <span className="flex items-center gap-1">
+              <span
+                data-part="light"
+                aria-hidden
+                className="h-1.5 w-1.5 rounded-full"
+                style={{
+                  backgroundColor:
+                    state.space === id ? "var(--device-hold)" : "var(--device-meter-off)",
+                }}
+              />
+              {label}
+            </span>
+          </button>
+        ))}
+
+        <button
+          data-part="key"
+          type="button"
+          onClick={() => {
+            play("press");
+            setBank((b) => (b === "space" ? "type" : "space"));
+          }}
+          className="cursor-pointer rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+          title="Switch knob bank between Space & Type"
+        >
+          {bank === "space" ? "Type" : "Space"}
+        </button>
+
+        <Link
+          href="/title-crawl"
+          data-part="key"
+          className="rounded-[5px] bg-[image:var(--device-key-face)] px-2 py-1 font-mono text-[9.5px] uppercase tracking-wider text-[var(--device-key-ink)] shadow-[var(--device-key-shadow)] active:translate-y-px active:shadow-[var(--device-key-shadow-pressed)]"
+          title="Open full-page playground"
+        >
+          Full ↗
+        </Link>
+      </div>
+
+      {/* 4 Motorized Knobs (automatically spring-motor when switching banks!) */}
+      <div className="relative z-10 mt-2 grid grid-cols-4 gap-1.5">
+        {bank === "space" ? (
+          <>
+            <Knob
+              label="Depth"
+              value={state.depth}
+              min={0.45}
+              max={2.8}
+              detents={24}
+              format={(v) => `${v.toFixed(1)}×`}
+              onChange={(depth) => patch({ depth: Number(depth.toFixed(2)) })}
+            />
+            <Knob
+              label="Lens"
+              value={state.lens}
+              min={0.48}
+              max={2.2}
+              detents={24}
+              format={(v) => `${Math.round(v * 35)}mm`}
+              onChange={(lens) => patch({ lens: Number(lens.toFixed(2)) })}
+            />
+            {state.space === "orb" ? (
+              <>
+                <Knob
+                  label="Morph X"
+                  value={state.ellipseX}
+                  min={0.45}
+                  max={1.85}
+                  detents={24}
+                  format={(v) => `${v.toFixed(2)}×`}
+                  onChange={(ellipseX) => patch({ ellipseX: Number(ellipseX.toFixed(2)) })}
+                />
+                <Knob
+                  label="Morph Y"
+                  value={state.ellipseY}
+                  min={0.35}
+                  max={1.45}
+                  detents={24}
+                  format={(v) => `${v.toFixed(2)}×`}
+                  onChange={(ellipseY) => patch({ ellipseY: Number(ellipseY.toFixed(2)) })}
+                />
+              </>
+            ) : (
+              <>
+                <Knob
+                  label="Pan"
+                  value={state.pan}
+                  min={-35}
+                  max={35}
+                  detents={24}
+                  bipolar
+                  format={(v) => `${Math.round(v)}°`}
+                  onChange={(pan) => patch({ pan: Math.round(pan) })}
+                />
+                <Knob
+                  label="Tilt"
+                  value={state.tilt}
+                  min={-30}
+                  max={30}
+                  detents={24}
+                  bipolar
+                  format={(v) => `${Math.round(v)}°`}
+                  onChange={(tilt) => patch({ tilt: Math.round(tilt) })}
+                />
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            <Knob
+              label="Size"
+              value={state.size}
+              min={0.55}
+              max={1.65}
+              detents={24}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(size) => patch({ size: Number(size.toFixed(2)) })}
+            />
+            <Knob
+              label="Speed"
+              value={state.speed}
+              min={-2.0}
+              max={3.0}
+              detents={24}
+              bipolar
+              format={(v) => `${v < 0 ? "−" : "+"}${Math.abs(v).toFixed(1)}×`}
+              onChange={(speed) => patch({ speed: Number(speed.toFixed(2)) })}
+            />
+            <Knob
+              label="Track"
+              value={state.track}
+              min={-0.04}
+              max={0.26}
+              detents={20}
+              format={(v) => `${v.toFixed(2)}`}
+              onChange={(track) => patch({ track: Number(track.toFixed(2)) })}
+            />
+            <Knob
+              label="Fog"
+              value={state.fog}
+              min={0}
+              max={1}
+              detents={20}
+              format={(v) => `${Math.round(v * 100)}%`}
+              onChange={(fog) => patch({ fog: Number(fog.toFixed(2)) })}
+            />
+          </>
+        )}
       </div>
     </div>
   );
