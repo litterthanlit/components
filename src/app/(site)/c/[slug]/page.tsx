@@ -5,6 +5,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CodeBlock } from "@/components/gallery/code-block";
 import { DetailStage } from "@/components/gallery/detail-stage";
+import { ThemeToggle } from "@/components/gallery/theme-toggle";
 import { Container, SectionLabel } from "@/design-system";
 import { getEntry, getNeighbors, registry } from "@/registry";
 
@@ -37,9 +38,12 @@ export default async function ComponentPage({ params }: PageProps<"/c/[slug]">) 
   return (
     <Container>
       <article className="pt-8 sm:pt-12">
-        <Link href="/" className={quietLink}>
-          ← Components
-        </Link>
+        <div className="flex items-center justify-between">
+          <Link href="/" className={quietLink}>
+            ← Studies
+          </Link>
+          <ThemeToggle />
+        </div>
 
         {/* Just the name; the faded number lets the title read first. */}
         <h1 className="pb-6 pt-16 text-display font-medium text-ink sm:pb-8 sm:pt-24">

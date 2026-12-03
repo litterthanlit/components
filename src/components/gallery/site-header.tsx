@@ -1,39 +1,44 @@
 import Link from "next/link";
-import { Container } from "@/design-system";
+import { cn, Container } from "@/design-system";
 import { site } from "@/site.config";
 import { Logo } from "./logo";
-import { ThemeToggle } from "./theme-toggle";
 
-// The logo already links home, so the nav only lists what it can't reach.
-const nav = [{ href: "/system", label: "System" }];
+const portfolio = site.links.portfolio;
 
-export function SiteHeader() {
+// Same domain, different apps (multi-zones): plain <a> for litt.design routes,
+// next/link for Studies so navigation inside this app stays client-side.
+const navLink =
+  "rounded-sm text-body text-muted underline decoration-transparent decoration-1 underline-offset-4 transition-[color,text-decoration-color] duration-(--duration-exit) hover:text-ink hover:decoration-line-strong hover:duration-(--duration-enter)";
+const activeLink =
+  "rounded-sm text-body text-ink underline decoration-transparent decoration-1 underline-offset-4 transition-[color,text-decoration-color] duration-(--duration-exit) hover:decoration-line-strong hover:duration-(--duration-enter)";
+
+export function SiteHeader({ current = false, compactShort = false }: { current?: boolean; compactShort?: boolean }) {
   return (
-    <header>
-      <Container className="flex h-20 items-center justify-between sm:h-24">
-        <Link href="/" aria-label={`${site.author}, ${site.name}`} className="-ml-1 rounded-md">
-          <Logo className="h-11 w-auto sm:h-12" />
-        </Link>
-        <nav aria-label="Primary" className="flex items-center gap-1 text-body">
-          {nav.map((item) => (
-            <Link
-              key={item.href}
-              href={item.href}
-              className="rounded-md px-2 py-1 text-muted transition-colors duration-(--duration-exit) hover:text-ink hover:duration-(--duration-enter)"
-            >
-              {item.label}
-            </Link>
-          ))}
-          {/* Same domain, different app: a plain <a> for a full page load. */}
-          <a
-            href={site.links.portfolio}
-            className="hidden rounded-md px-2 py-1 text-muted transition-colors duration-(--duration-exit) hover:text-ink hover:duration-(--duration-enter) sm:inline-block"
-          >
-            litt.design
+    /* No z-index here: a stacking context traps Logo's mix-blend-mode and reveals its box. */
+    <header className="shrink-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
+      {/* Mirrors litt.design's section-shell so crossing into /studies never shifts the bar. */}
+      <div className={cn("mx-auto flex w-full max-w-[1200px] items-center justify-between gap-4 px-5 py-5 md:px-8 lg:px-12", compactShort && "short:py-1.5")}>
+        <a href={portfolio} aria-label="litt.design" className="shrink-0 rounded-md">
+          <Logo className={cn("h-auto w-16 sm:w-20", compactShort && "short:w-10")} />
+        </a>
+        <nav aria-label="Primary" className="flex flex-wrap items-center justify-end gap-x-2.5 gap-y-1 sm:gap-x-6">
+          <a href={`${portfolio}/#work`} className={navLink}>
+            Work
           </a>
-          <ThemeToggle className="ml-1" />
+          <a href={`${portfolio}/services`} className={navLink}>
+            Services
+          </a>
+          <a href={`${portfolio}/art`} className={navLink}>
+            Art
+          </a>
+          <Link href="/" aria-current={current ? "page" : undefined} className={activeLink}>
+            Studies
+          </Link>
+          <a href={`${portfolio}/systems/`} className={navLink}>
+            Systems
+          </a>
         </nav>
-      </Container>
+      </div>
     </header>
   );
 }
