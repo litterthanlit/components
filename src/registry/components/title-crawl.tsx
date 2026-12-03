@@ -3664,8 +3664,8 @@ function PerspectiveBrowser({
         {/* MIDDLE HAIRLINE SPLIT: Left Live 3D Stage + Right Spring-Bar Control List */}
         <div
           className={cx(
-            "relative flex min-h-0 flex-1",
-            !fullscreen && "h-[14.1em] player:h-auto",
+            "relative flex min-h-0",
+            fullscreen ? "flex-1" : "h-[17.5em] shrink-0 player:h-auto player:flex-1",
           )}
         >
           {/* Left Live 3D Stage Pane */}
@@ -3911,7 +3911,7 @@ export default function TitleCrawlDemo() {
   return (
     <div
       ref={rootRef}
-      className="@container mx-auto w-full max-w-[540px] select-none player:absolute player:inset-4 player:flex player:w-auto player:max-w-none player:flex-col"
+      className="@container mx-auto w-full max-w-[540px] select-none player:absolute player:inset-6 player:flex player:w-auto player:max-w-none player:flex-col"
     >
       <PerspectiveBrowser state={state} onPatch={patch} />
     </div>
