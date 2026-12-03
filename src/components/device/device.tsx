@@ -620,29 +620,26 @@ export function Device({ studies }: { studies: Study[] }) {
       role="region"
       aria-label={`${site.name}: a player of studies`}
       onPointerDownCapture={wake}
-      className="flex h-dvh w-full flex-col items-center [--m:8px] sm:[--m:14px] wide:[--m:24px] pt-[max(var(--m),env(safe-area-inset-top))] pr-[max(var(--m),env(safe-area-inset-right))] pb-[max(var(--m),env(safe-area-inset-bottom))] pl-[max(var(--m),env(safe-area-inset-left))]"
+      className="flex h-full w-full flex-col items-center [--m:8px] sm:[--m:14px] wide:[--m:24px] pr-[max(var(--m),env(safe-area-inset-right))] pb-[max(var(--m),env(safe-area-inset-bottom))] pl-[max(var(--m),env(safe-area-inset-left))]"
     >
-      {/* The page around the object: the way to the player's screens and the study's page, off the hardware. */}
-      <header className="flex h-[44px] w-full max-w-[880px] shrink-0 items-center justify-between gap-6 px-2 text-[14px] tracking-[-0.006em]">
-        <span className="font-medium text-ink">{site.name}</span>
-        <nav aria-label="Player" className="flex items-center gap-5 text-muted">
-          <button type="button" onClick={() => press(view === "take" ? "home" : "back")} className="transition-colors hover:text-ink">
-            {view === "take" ? "Menu" : "Back"}
-          </button>
-          {view === "take" && (
-            <>
-              <button type="button" aria-expanded={info} onClick={() => press("ok")} className="transition-colors hover:text-ink">
-                Details
-              </button>
-              <Link href={`/c/${study.slug}`} aria-label={`Source: open the ${study.title} page`} className="transition-colors hover:text-ink">
-                Source
-              </Link>
-            </>
-          )}
-        </nav>
+      {/* Controls for the player itself: Menu/Back at the left, Details and Source at the right, off the hardware. */}
+      <header className="flex h-[36px] w-full max-w-[880px] shrink-0 items-center justify-between gap-6 px-2 text-[14px] tracking-[-0.006em] short:h-[28px]">
+        <button type="button" onClick={() => press(view === "take" ? "home" : "back")} className="rounded-sm text-muted transition-colors hover:text-ink">
+          {view === "take" ? "Menu" : "Back"}
+        </button>
+        {view === "take" && (
+          <nav aria-label="Player" className="flex items-center gap-5 text-muted">
+            <button type="button" aria-expanded={info} onClick={() => press("ok")} className="rounded-sm transition-colors hover:text-ink">
+              Details
+            </button>
+            <Link href={`/c/${study.slug}`} aria-label={`Source: open the ${study.title} page`} className="rounded-sm transition-colors hover:text-ink">
+              Source
+            </Link>
+          </nav>
+        )}
       </header>
 
-      <div className="grid min-h-0 w-full flex-1 grid-cols-1 place-items-center">
+      <div className="grid min-h-0 w-full flex-1 grid-cols-1 place-items-center [container-type:size]">
         {/* The Slab: a metal rim round one sheet of glass. Silver with pale glass in light, graphite with black glass in dark (globals.css). */}
         <div data-player className="player player-casing relative flex rounded-[30px] p-[10px] wide:rounded-[36px] wide:p-[12px]">
           <div className="player-pane relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[22px] wide:rounded-[26px] short:grid short:grid-cols-[minmax(0,1fr)_auto] short:grid-rows-[minmax(0,1fr)_auto]">

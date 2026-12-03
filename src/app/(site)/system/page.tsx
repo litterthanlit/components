@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
+import { ThemeToggle } from "@/components/gallery/theme-toggle";
 import { MaterialsPlate } from "@/components/system/materials";
 import { MotionDemo } from "@/components/system/motion-demo";
 import { SoundDemo } from "@/components/system/sound-demo";
@@ -235,10 +237,19 @@ const plateRecipe = `<div className="@container w-full max-w-[360px]">
   </div>
 </div>`;
 
+const quietLink =
+  "rounded-md text-body text-muted transition-colors duration-(--duration-exit) hover:text-ink hover:duration-(--duration-enter)";
+
 export default function SystemPage() {
   return (
     <Container>
-      <header className="max-w-[560px] pb-16 pt-12 sm:pt-24">
+      <div className="flex items-center justify-between pt-8 sm:pt-12">
+        <Link href="/" className={quietLink}>
+          ← Studies
+        </Link>
+        <ThemeToggle />
+      </div>
+      <header className="max-w-[560px] pb-16 pt-12 sm:pt-16">
         <h1 className="text-body">
           <span className="font-medium text-ink">System</span>
           <span className="text-muted"> · v2.0</span>

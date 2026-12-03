@@ -322,7 +322,7 @@ h3 {
 @media (min-width: 720px) and (min-height: 521px) {
   .player {
     height: auto;
-    width: min(100%, 880px, calc((100dvh - 44px - 2 * var(--m, 24px)) * 160 / 116));
+    width: min(100cqw, 880px, calc(100cqh * 160 / 116));
     aspect-ratio: 160 / 116;
   }
 }
